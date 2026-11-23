@@ -20,6 +20,7 @@ data class AppSettings(
     val useRecycleBin: Boolean = true,
     val recycleBinRetentionDays: Int = 30,
     val rootExplorerEnabled: Boolean = false,
+    val shizukuEnabled: Boolean = false,
     val ftpPort: Int = 2121,
     val ftpUsername: String = "finderx",
     val ftpPassword: String = "finderx",

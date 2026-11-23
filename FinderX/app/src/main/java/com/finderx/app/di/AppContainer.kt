@@ -6,6 +6,7 @@ import com.finderx.app.data.local.FileSystemRepository
 import com.finderx.app.data.local.RecycleBinManager
 import com.finderx.app.data.local.RootShellHelper
 import com.finderx.app.data.local.SafFileHelper
+import com.finderx.app.data.local.ShizukuFileHelper
 import com.finderx.app.data.local.StorageAnalyzer
 import com.finderx.app.data.network.FtpServerEngine
 import com.finderx.app.data.network.RemoteFileClient
@@ -21,8 +22,9 @@ class AppContainer(val appContext: Context) {
     val secureCredentialStore = SecureCredentialStore(appContext)
     val rootShellHelper = RootShellHelper()
     val safFileHelper = SafFileHelper(appContext)
+    val shizukuFileHelper = ShizukuFileHelper(appContext)
     val recycleBinManager = RecycleBinManager(appContext)
-    val fileSystemRepository = FileSystemRepository(appContext, safFileHelper, rootShellHelper, recycleBinManager)
+    val fileSystemRepository = FileSystemRepository(appContext, safFileHelper, rootShellHelper, shizukuFileHelper, recycleBinManager)
     val storageAnalyzer = StorageAnalyzer(appContext)
     val archiveManager = ArchiveManager()
     val ftpServerEngine = FtpServerEngine()

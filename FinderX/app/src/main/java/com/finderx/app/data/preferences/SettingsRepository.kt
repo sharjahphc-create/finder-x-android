@@ -41,6 +41,7 @@ class SettingsRepository(private val context: Context) {
         val USE_RECYCLE_BIN = booleanPreferencesKey("use_recycle_bin")
         val RECYCLE_RETENTION_DAYS = intPreferencesKey("recycle_retention_days")
         val ROOT_EXPLORER = booleanPreferencesKey("root_explorer")
+        val SHIZUKU_ENABLED = booleanPreferencesKey("shizuku_enabled")
         val FTP_PORT = intPreferencesKey("ftp_port")
         val FTP_USER = stringPreferencesKey("ftp_user")
         val FTP_PASS = stringPreferencesKey("ftp_pass")
@@ -87,6 +88,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.USE_RECYCLE_BIN] = updated.useRecycleBin
             prefs[Keys.RECYCLE_RETENTION_DAYS] = updated.recycleBinRetentionDays
             prefs[Keys.ROOT_EXPLORER] = updated.rootExplorerEnabled
+            prefs[Keys.SHIZUKU_ENABLED] = updated.shizukuEnabled
             prefs[Keys.FTP_PORT] = updated.ftpPort
             prefs[Keys.FTP_USER] = updated.ftpUsername
             prefs[Keys.FTP_PASS] = updated.ftpPassword
@@ -148,6 +150,7 @@ class SettingsRepository(private val context: Context) {
         useRecycleBin = prefs[Keys.USE_RECYCLE_BIN] ?: true,
         recycleBinRetentionDays = prefs[Keys.RECYCLE_RETENTION_DAYS] ?: 30,
         rootExplorerEnabled = prefs[Keys.ROOT_EXPLORER] ?: false,
+        shizukuEnabled = prefs[Keys.SHIZUKU_ENABLED] ?: false,
         ftpPort = prefs[Keys.FTP_PORT] ?: 2121,
         ftpUsername = prefs[Keys.FTP_USER] ?: "finderx",
         ftpPassword = prefs[Keys.FTP_PASS] ?: "finderx",

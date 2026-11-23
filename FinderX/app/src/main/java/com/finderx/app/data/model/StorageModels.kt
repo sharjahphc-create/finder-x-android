@@ -4,7 +4,7 @@ import android.net.Uri
 
 enum class VolumeType(val label: String) {
     INTERNAL("Internal Storage"), SD_CARD("SD Card"), USB_OTG("USB Drive"),
-    SAF_TREE("External Volume (SAF)"), ROOT("Root (/)")
+    SAF_TREE("External Volume (SAF)"), SHIZUKU_DATA("Android/data (Shizuku)"), ROOT("Root (/)")
 }
 
 data class StorageVolumeInfo(

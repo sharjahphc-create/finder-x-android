@@ -73,10 +73,11 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
   },
   {
     id: 'core-data',
-    title: 'Core App, Models, Storage & Preferences',
-    badge: '16 files',
+    title: 'Core App, Models, Storage, Shizuku & Preferences',
+    badge: '19 files',
     icon: <HardDrive className="w-4 h-4 text-[#34C759]" />,
     files: [
+      'app/src/main/aidl/com/finderx/app/data/local/IShizukuFileService.aidl',
       'app/src/main/java/com/finderx/app/FinderXApp.kt',
       'app/src/main/java/com/finderx/app/MainActivity.kt',
       'app/src/main/java/com/finderx/app/di/AppContainer.kt',
@@ -92,6 +93,8 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
       'app/src/main/java/com/finderx/app/data/local/RecycleBinManager.kt',
       'app/src/main/java/com/finderx/app/data/local/RootShellHelper.kt',
       'app/src/main/java/com/finderx/app/data/local/SafFileHelper.kt',
+      'app/src/main/java/com/finderx/app/data/local/ShizukuFileHelper.kt',
+      'app/src/main/java/com/finderx/app/data/local/ShizukuFileUserService.kt',
       'app/src/main/java/com/finderx/app/data/local/StorageAnalyzer.kt',
     ],
   },
@@ -261,7 +264,7 @@ export default function App() {
               className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-[#007AFF] hover:bg-[#0066D6] text-white text-xs font-semibold shadow-sm transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Download GitHub ZIP (144 KB)</span>
+              <span>Download GitHub ZIP (152 KB)</span>
             </a>
           </div>
         </header>
@@ -456,7 +459,7 @@ export default function App() {
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Filter 85 files..."
+                      placeholder={`Filter ${totalFiles} files...`}
                       className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg bg-[#F3F3F6] border border-black/10 focus:outline-none focus:ring-2 focus:ring-[#007AFF]/40"
                     />
                   </div>

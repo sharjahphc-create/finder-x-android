@@ -38,11 +38,12 @@ class FileSystemRepository(
     private val context: Context,
     private val safFileHelper: SafFileHelper,
     private val rootShellHelper: RootShellHelper,
+    private val shizukuFileHelper: ShizukuFileHelper,
     private val recycleBinManager: RecycleBinManager
 ) {
     fun getPrimaryStoragePath(): String = Environment.getExternalStorageDirectory().absolutePath
 
-    suspend fun getStorageVolumes(rootEnabled: Boolean): List<StorageVolumeInfo> = withContext(Dispatchers.IO) {
+    suspend fun getStorageVolumes(rootEnabled: Boolean, shizukuEnabled: Boolean = false): List<StorageVolumeInfo> = withContext(Dispatchers.IO) {
         val result = mutableListOf<StorageVolumeInfo>()
         val primaryPath = getPrimaryStoragePath()
         val primaryStats = statPath(primaryPath)
@@ -68,6 +69,17 @@ class FileSystemRepository(
             )
         }
 
+        if (shizukuEnabled) {
+            result += StorageVolumeInfo(
+                "shizuku_android_data", "Android/data", shizukuFileHelper.getAndroidDataPath(),
+                VolumeType.SHIZUKU_DATA, 0L, 0L
+            )
+            result += StorageVolumeInfo(
+                "shizuku_android_obb", "Android/obb", shizukuFileHelper.getAndroidObbPath(),
+                VolumeType.SHIZUKU_DATA, 0L, 0L
+            )
+        }
+
         if (rootEnabled) {
             val rootStats = statPath("/")
             result += StorageVolumeInfo("root_fs", "Root (/)", "/", VolumeType.ROOT, rootStats.first, rootStats.second)
@@ -77,18 +89,27 @@ class FileSystemRepository(
 
     suspend fun listDirectory(
         path: String, showHidden: Boolean, sortField: SortField, sortOrder: SortOrder,
-        tags: Map<String, TagColor>, rootEnabled: Boolean
+        tags: Map<String, TagColor>, rootEnabled: Boolean, shizukuEnabled: Boolean = false
     ): Result<List<FileItem>> = withContext(Dispatchers.IO) {
         runCatching {
             if (path.startsWith("content://")) {
                 return@runCatching sortItems(safFileHelper.listChildren(Uri.parse(path), showHidden, tags), sortField, sortOrder)
             }
+            val isRestricted = shizukuFileHelper.isRestrictedAndroidPath(path)
+            if (isRestricted && shizukuEnabled) {
+                val shizukuItems = shizukuFileHelper.listDirectory(path, showHidden, tags, ::guessMimeType).getOrThrow()
+                return@runCatching sortItems(shizukuItems, sortField, sortOrder)
+            }
             val dir = File(path)
             val rawFiles = dir.listFiles()
-            val items = if (rawFiles != null) {
+            val items = if (rawFiles != null && (!isRestricted || rawFiles.isNotEmpty())) {
                 rawFiles.filter { showHidden || !it.name.startsWith(".") }.map { toFileItem(it, tags[it.absolutePath]) }
+            } else if (shizukuEnabled) {
+                shizukuFileHelper.listDirectory(path, showHidden, tags, ::guessMimeType).getOrThrow()
             } else if (rootEnabled && rootShellHelper.isRootAvailable()) {
                 rootShellHelper.listDirectory(path, showHidden).map { it.copy(tagColor = tags[it.path]) }
+            } else if (isRestricted) {
+                throw SecurityException("Android restricts /Android/data and /Android/obb. Enable Shizuku Access in Settings to browse app data.")
             } else {
                 throw SecurityException("Permission denied or directory unreadable: $path")
             }
@@ -153,53 +174,73 @@ class FileSystemRepository(
         collected.sortedByDescending { it.lastModified }.take(limit)
     }
 
-    suspend fun createFolder(parentPath: String, name: String, rootEnabled: Boolean): Result<FileItem> = withContext(Dispatchers.IO) {
+    suspend fun createFolder(parentPath: String, name: String, rootEnabled: Boolean, shizukuEnabled: Boolean = false): Result<FileItem> = withContext(Dispatchers.IO) {
         runCatching {
             val safeName = name.trim().replace("/", "_")
             require(safeName.isNotEmpty()) { "Folder name cannot be empty" }
             if (parentPath.startsWith("content://")) return@runCatching safFileHelper.createDirectory(Uri.parse(parentPath), safeName) ?: error("Unable to create SAF folder")
             val target = File(parentPath, safeName)
+            if (shizukuEnabled && shizukuFileHelper.isRestrictedAndroidPath(target.absolutePath)) {
+                if (!shizukuFileHelper.mkdirs(target.absolutePath)) error("Failed to create folder via Shizuku")
+                return@runCatching FileItem(target.absolutePath, safeName, true, 0L, System.currentTimeMillis(), mimeType = "inode/directory")
+            }
             if (target.exists()) error("'$safeName' already exists")
-            if (!(target.mkdirs() || (rootEnabled && rootShellHelper.mkdir(target.absolutePath)))) error("Failed to create folder")
+            if (!(target.mkdirs() || (shizukuEnabled && shizukuFileHelper.mkdirs(target.absolutePath)) || (rootEnabled && rootShellHelper.mkdir(target.absolutePath)))) error("Failed to create folder")
             toFileItem(target, null)
         }
     }
 
-    suspend fun createFile(parentPath: String, name: String, initialContent: String = ""): Result<FileItem> = withContext(Dispatchers.IO) {
+    suspend fun createFile(parentPath: String, name: String, initialContent: String = "", shizukuEnabled: Boolean = false): Result<FileItem> = withContext(Dispatchers.IO) {
         runCatching {
             val safeName = name.trim().replace("/", "_")
             require(safeName.isNotEmpty()) { "File name cannot be empty" }
             if (parentPath.startsWith("content://")) return@runCatching safFileHelper.createFile(Uri.parse(parentPath), safeName, guessMimeType(safeName), initialContent.toByteArray()) ?: error("Unable to create SAF file")
             val target = File(parentPath, safeName)
+            if (shizukuEnabled && shizukuFileHelper.isRestrictedAndroidPath(target.absolutePath)) {
+                val created = if (initialContent.isEmpty()) {
+                    shizukuFileHelper.createEmptyFile(target.absolutePath)
+                } else {
+                    val tmp = File(context.cacheDir, "shizuku_new_${System.currentTimeMillis()}").apply { writeText(initialContent) }
+                    try { shizukuFileHelper.writeLocalFileToShizuku(tmp, target.absolutePath) } finally { tmp.delete() }
+                }
+                if (!created) error("Failed to create file via Shizuku")
+                return@runCatching FileItem(target.absolutePath, safeName, false, initialContent.length.toLong(), System.currentTimeMillis(), mimeType = guessMimeType(safeName))
+            }
             if (target.exists()) error("'$safeName' already exists")
             target.writeText(initialContent)
             toFileItem(target, null)
         }
     }
 
-    suspend fun renameItem(item: FileItem, newName: String, rootEnabled: Boolean): Result<FileItem> = withContext(Dispatchers.IO) {
+    suspend fun renameItem(item: FileItem, newName: String, rootEnabled: Boolean, shizukuEnabled: Boolean = false): Result<FileItem> = withContext(Dispatchers.IO) {
         runCatching {
             val safeName = newName.trim().replace("/", "_")
             require(safeName.isNotEmpty()) { "Name cannot be empty" }
             if (item.safUri != null) return@runCatching safFileHelper.rename(item.safUri, safeName) ?: error("Failed to rename SAF item")
             val src = File(item.path)
             val dest = File(src.parentFile, safeName)
+            if (shizukuEnabled && shizukuFileHelper.isRestrictedAndroidPath(item.path)) {
+                if (!shizukuFileHelper.rename(src.absolutePath, dest.absolutePath)) error("Failed to rename via Shizuku")
+                return@runCatching item.copy(path = dest.absolutePath, name = safeName)
+            }
             if (dest.exists()) error("'$safeName' already exists")
-            if (!(src.renameTo(dest) || (rootEnabled && rootShellHelper.move(src.absolutePath, dest.absolutePath)))) error("Failed to rename")
+            if (!(src.renameTo(dest) || (shizukuEnabled && shizukuFileHelper.rename(src.absolutePath, dest.absolutePath)) || (rootEnabled && rootShellHelper.move(src.absolutePath, dest.absolutePath)))) error("Failed to rename")
             toFileItem(dest, item.tagColor)
         }
     }
 
-    suspend fun deleteItems(items: List<FileItem>, useRecycleBin: Boolean, rootEnabled: Boolean): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun deleteItems(items: List<FileItem>, useRecycleBin: Boolean, rootEnabled: Boolean, shizukuEnabled: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
             var count = 0
             for (item in items) {
                 if (item.safUri != null) { if (safFileHelper.delete(item.safUri)) count++ }
-                else {
+                else if (shizukuEnabled && shizukuFileHelper.isRestrictedAndroidPath(item.path)) {
+                    if (shizukuFileHelper.delete(item.path)) count++
+                } else {
                     val file = File(item.path)
                     if (!file.exists()) continue
                     if (useRecycleBin) { recycleBinManager.moveToRecycleBin(file); count++ }
-                    else if (file.deleteRecursively() || (rootEnabled && rootShellHelper.delete(file.absolutePath))) count++
+                    else if (file.deleteRecursively() || (shizukuEnabled && shizukuFileHelper.delete(file.absolutePath)) || (rootEnabled && rootShellHelper.delete(file.absolutePath))) count++
                 }
             }
             count
@@ -209,8 +250,17 @@ class FileSystemRepository(
     suspend fun copyOrMoveSingle(
         source: File, destDir: File, isMove: Boolean,
         conflictResolver: suspend (String, String) -> ConflictResolution,
-        onBytesCopied: (Long) -> Unit, isCancelled: () -> Boolean, waitWhilePaused: suspend () -> Unit
+        onBytesCopied: (Long) -> Unit, isCancelled: () -> Boolean, waitWhilePaused: suspend () -> Unit,
+        shizukuEnabled: Boolean = false
     ) = withContext(Dispatchers.IO) {
+        if (shizukuEnabled && (shizukuFileHelper.isRestrictedAndroidPath(source.absolutePath) || shizukuFileHelper.isRestrictedAndroidPath(destDir.absolutePath))) {
+            val targetPath = File(destDir, source.name).absolutePath
+            if (!shizukuFileHelper.copyInternal(source.absolutePath, targetPath, isMove)) {
+                error("Shizuku transfer failed for ${source.name}")
+            }
+            onBytesCopied(if (source.isFile) source.length() else 0L)
+            return@withContext
+        }
         var target = File(destDir, source.name)
         if (target.exists() && target.canonicalPath != source.canonicalPath) {
             when (conflictResolver(source.name, target.absolutePath)) {
@@ -255,7 +305,10 @@ class FileSystemRepository(
         }
     }
 
-    suspend fun getFileProperties(item: FileItem, computeChecksums: Boolean = true): FileProperties = withContext(Dispatchers.IO) {
+    suspend fun getFileProperties(item: FileItem, computeChecksums: Boolean = true, shizukuEnabled: Boolean = false): FileProperties = withContext(Dispatchers.IO) {
+        if (shizukuEnabled && shizukuFileHelper.isRestrictedAndroidPath(item.path)) {
+            shizukuFileHelper.getFileProperties(item)?.let { return@withContext it }
+        }
         val file = File(item.path)
         var totalSize = 0L; var count = 0
         if (file.isDirectory) {
@@ -269,6 +322,21 @@ class FileSystemRepository(
         val md5 = if (computeChecksums && file.isFile && file.length() <= 512L * 1024L * 1024L) computeDigest(file, "MD5") else null
         val sha256 = if (computeChecksums && file.isFile && file.length() <= 512L * 1024L * 1024L) computeDigest(file, "SHA-256") else null
         FileProperties(item, file.absolutePath, totalSize, count, file.lastModified(), createdMs, posix, md5, sha256, item.mimeType)
+    }
+
+    suspend fun resolveReadableLocalFile(item: FileItem, shizukuEnabled: Boolean): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val direct = File(item.path)
+            if (direct.exists() && direct.canRead() && !shizukuFileHelper.isRestrictedAndroidPath(item.path)) {
+                direct
+            } else if (shizukuEnabled) {
+                shizukuFileHelper.copyToLocalCache(item.path).getOrThrow()
+            } else if (direct.exists() && direct.canRead()) {
+                direct
+            } else {
+                error("Cannot read ${item.name}. Enable Shizuku Access in Settings to open files inside /Android/data.")
+            }
+        }
     }
 
     fun computeDigest(file: File, algorithm: String): String {

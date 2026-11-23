@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.os.LocaleListCompat
 import com.finderx.app.data.local.RootShellHelper
+import com.finderx.app.data.local.ShizukuStatus
 import com.finderx.app.data.model.AccentPreset
 import com.finderx.app.data.model.AppSettings
 import com.finderx.app.data.model.ThemeMode
@@ -43,8 +45,14 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    shizukuStatus: ShizukuStatus,
     rootShellHelper: RootShellHelper,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onToggleShizuku: (Boolean) -> Unit,
+    onAuthorizeShizuku: () -> Unit,
+    onRefreshShizukuStatus: () -> Unit,
+    onOpenAndroidData: () -> Unit,
+    onOpenAndroidObb: () -> Unit,
     onRequestAllFilesAccess: () -> Unit,
     onMountSaf: () -> Unit,
     onMessage: (String) -> Unit
@@ -112,10 +120,40 @@ fun SettingsScreen(
             }
         }
 
-        // Storage & Root Card
+        // Storage, Shizuku & Root Card
         Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface) {
             Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Storage & Root Explorer", style = MaterialTheme.typography.titleMedium)
+                Text("Storage, Shizuku & Root", style = MaterialTheme.typography.titleMedium)
+
+                // Shizuku subsection for /Android/data & /Android/obb
+                SettingsToggle("Read /Android/data & /Android/obb via Shizuku", settings.shizukuEnabled) { enable ->
+                    onToggleShizuku(enable)
+                }
+                Text(
+                    text = "Status: ${shizukuStatus.summaryLabel}",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (shizukuStatus.isReady) Color(0xFF28A745) else finderColors.secondaryText
+                )
+                Text(
+                    text = "Uses Shizuku (ADB wireless debugging or root) to browse, open, copy, rename, and manage files inside /Android/data and /Android/obb on Android 11–14+.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = finderColors.secondaryText
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onAuthorizeShizuku) {
+                        Text(if (shizukuStatus.hasPermission) "Connect Shizuku" else "Authorize Shizuku")
+                    }
+                    OutlinedButton(onClick = onRefreshShizukuStatus) {
+                        Text("Refresh Status")
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onOpenAndroidData) { Text("Open /Android/data") }
+                    OutlinedButton(onClick = onOpenAndroidObb) { Text("Open /Android/obb") }
+                }
+
+                HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
+
                 SettingsToggle("Root Explorer Mode (requires su)", settings.rootExplorerEnabled) { enable ->
                     if (enable) {
                         scope.launch {
@@ -131,9 +169,9 @@ fun SettingsScreen(
                         onUpdateSettings { it.copy(rootExplorerEnabled = false) }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = onRequestAllFilesAccess) { Text("Manage All Files Permission") }
-                    OutlinedButton(onClick = onMountSaf) { Text("Mount SD / USB (SAF)") }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onRequestAllFilesAccess) { Text("All Files Access") }
+                    OutlinedButton(onClick = onMountSaf) { Text("Mount SD / USB") }
                 }
             }
         }
@@ -174,7 +212,7 @@ private fun SettingsToggle(label: String, checked: Boolean, onCheckedChange: (Bo
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(end = 12.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }

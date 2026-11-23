@@ -25,6 +25,13 @@
 -keep class fi.iki.elonen.** { *; }
 -dontwarn fi.iki.elonen.**
 
+# Shizuku API & Privileged UserService
+-keep class rikka.shizuku.** { *; }
+-dontwarn rikka.shizuku.**
+-keep class com.finderx.app.data.local.IShizukuFileService { *; }
+-keep class com.finderx.app.data.local.IShizukuFileService$** { *; }
+-keep class com.finderx.app.data.local.ShizukuFileUserService { *; }
+
 # Built-in FinderX FTP & WebFS Servers
 -keep class com.finderx.app.data.network.FtpServerEngine { *; }
 -keep class com.finderx.app.data.network.FtpServerEngine$** { *; }

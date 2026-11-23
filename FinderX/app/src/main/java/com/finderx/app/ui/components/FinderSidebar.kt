@@ -77,10 +77,19 @@ fun FinderSidebar(
         SidebarHeader("LOCATIONS")
         volumes.forEach { vol ->
             val icon = when (vol.type) {
-                VolumeType.INTERNAL -> Icons.Outlined.Smartphone; VolumeType.SD_CARD -> Icons.Outlined.SdStorage
-                VolumeType.USB_OTG -> Icons.Outlined.Usb; VolumeType.SAF_TREE -> Icons.Outlined.Folder; VolumeType.ROOT -> Icons.Outlined.Dns
+                VolumeType.INTERNAL -> Icons.Outlined.Smartphone
+                VolumeType.SD_CARD -> Icons.Outlined.SdStorage
+                VolumeType.USB_OTG -> Icons.Outlined.Usb
+                VolumeType.SAF_TREE -> Icons.Outlined.Folder
+                VolumeType.SHIZUKU_DATA -> Icons.Outlined.Android
+                VolumeType.ROOT -> Icons.Outlined.Dns
             }
-            SidebarItem(vol.label, icon, currentSection == AppSection.FILES && activePath == vol.path, { onNavigatePath(vol.path) }, if (vol.totalBytes > 0L) "${formatFileSize(vol.freeBytes)} free" else null)
+            val subtitle = when {
+                vol.totalBytes > 0L -> "${formatFileSize(vol.freeBytes)} free"
+                vol.type == VolumeType.SHIZUKU_DATA -> "Shizuku"
+                else -> null
+            }
+            SidebarItem(vol.label, icon, currentSection == AppSection.FILES && activePath == vol.path, { onNavigatePath(vol.path) }, subtitle)
         }
         SidebarItem("Mount SD / USB (SAF)", Icons.Outlined.SdStorage, false, onMountSaf)
         SidebarItem("Storage Analyzer", Icons.Outlined.PieChart, currentSection == AppSection.STORAGE_ANALYZER, { onSelectSection(AppSection.STORAGE_ANALYZER) })

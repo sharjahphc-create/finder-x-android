@@ -114,6 +114,7 @@ fun MainFinderScreen(
     val recentItems by viewModel.recentItems.collectAsState()
     val tagFilter by viewModel.tagFilter.collectAsState()
     val snackbarMessage by viewModel.snackbarMessage.collectAsState()
+    val shizukuStatus by viewModel.shizukuStatus.collectAsState()
 
     val activePane: PaneState = if (activePaneId == PaneId.LEFT) leftPane else rightPane
     val snackbarHostState = remember { SnackbarHostState() }
@@ -295,7 +296,7 @@ fun MainFinderScreen(
                                         onListDirectorySync = { path ->
                                             viewModel.container.fileSystemRepository.listDirectory(
                                                 path, settings.showHiddenFiles, pane.sortField, pane.sortOrder,
-                                                viewModel.fileTags.value, settings.rootExplorerEnabled
+                                                viewModel.fileTags.value, settings.rootExplorerEnabled, settings.shizukuEnabled
                                             ).getOrDefault(emptyList())
                                         },
                                         modifier = mod
@@ -402,8 +403,14 @@ fun MainFinderScreen(
                             )
                             AppSection.SETTINGS -> SettingsScreen(
                                 settings = settings,
+                                shizukuStatus = shizukuStatus,
                                 rootShellHelper = viewModel.container.rootShellHelper,
                                 onUpdateSettings = { viewModel.updateSettings(it) },
+                                onToggleShizuku = { viewModel.setShizukuEnabled(it) },
+                                onAuthorizeShizuku = { viewModel.authorizeShizuku() },
+                                onRefreshShizukuStatus = { viewModel.refreshShizukuStatus() },
+                                onOpenAndroidData = { viewModel.openAndroidDataFolder(obb = false) },
+                                onOpenAndroidObb = { viewModel.openAndroidDataFolder(obb = true) },
                                 onRequestAllFilesAccess = onRequestAllFilesAccess,
                                 onMountSaf = onOpenSafPicker,
                                 onMessage = { viewModel.showMessage(it) }

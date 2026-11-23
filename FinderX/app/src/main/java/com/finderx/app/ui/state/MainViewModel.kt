@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.finderx.app.data.local.ShizukuStatus
 import com.finderx.app.data.model.AppSettings
 import com.finderx.app.data.model.ArchiveFormat
 import com.finderx.app.data.model.BookmarkItem
@@ -43,6 +44,7 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     val savedServers: StateFlow<List<SavedServer>> = container.secureCredentialStore.servers
     val operationProgress: StateFlow<FileOperationProgress?> = FileOperationService.progress
     val conflictRequest: StateFlow<ConflictRequest?> = FileOperationService.conflictRequest
+    val shizukuStatus: StateFlow<ShizukuStatus> = container.shizukuFileHelper.status
 
     private val _storageVolumes = MutableStateFlow<List<StorageVolumeInfo>>(emptyList())
     val storageVolumes: StateFlow<List<StorageVolumeInfo>> = _storageVolumes.asStateFlow()
@@ -98,7 +100,8 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
             _leftPane.update { it.copy(tabs = listOf(BrowserTab(path = leftStart, title = folderTitle(leftStart))), viewMode = s.defaultViewMode, sortField = s.defaultSortField, sortOrder = s.defaultSortOrder) }
             _rightPane.update { it.copy(tabs = listOf(BrowserTab(path = rightStart, title = folderTitle(rightStart))), viewMode = s.defaultViewMode, sortField = s.defaultSortField, sortOrder = s.defaultSortOrder) }
             container.recycleBinManager.autoCleanExpired(s.recycleBinRetentionDays)
-            refreshVolumes()
+            container.shizukuFileHelper.refreshStatus()
+            _storageVolumes.value = container.fileSystemRepository.getStorageVolumes(s.rootExplorerEnabled, s.shizukuEnabled)
             loadPane(PaneId.LEFT)
             loadPane(PaneId.RIGHT)
         }
@@ -116,7 +119,12 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     fun setActivePane(paneId: PaneId) { _activePaneId.value = paneId }
     private fun paneMutable(paneId: PaneId) = if (paneId == PaneId.LEFT) _leftPane else _rightPane
     fun otherPane(paneId: PaneId) = if (paneId == PaneId.LEFT) PaneId.RIGHT else PaneId.LEFT
-    fun refreshVolumes() { viewModelScope.launch { _storageVolumes.value = container.fileSystemRepository.getStorageVolumes(settings.value.rootExplorerEnabled) } }
+    fun refreshVolumes() {
+        viewModelScope.launch {
+            val s = settings.value
+            _storageVolumes.value = container.fileSystemRepository.getStorageVolumes(s.rootExplorerEnabled, s.shizukuEnabled)
+        }
+    }
     fun onSafTreeAdded(uri: Uri) { refreshVolumes(); navigatePane(_activePaneId.value, uri.toString()); showMessage("External volume mounted via SAF") }
     fun refreshAllPanes() { refreshVolumes(); loadPane(PaneId.LEFT); if (_dualPaneEnabled.value) loadPane(PaneId.RIGHT) }
     fun navigateActivePane(path: String) { _currentSection.value = AppSection.FILES; navigatePane(_activePaneId.value, path) }
@@ -187,7 +195,7 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
             val result = when {
                 tab.archiveContainerPath != null -> container.archiveManager.listVirtualDirectory(File(tab.archiveContainerPath), tab.archiveInternalPrefix, tab.archivePassword)
                 tab.remoteServer != null -> container.remoteFileClient.listDirectory(tab.remoteServer, tab.path)
-                else -> container.fileSystemRepository.listDirectory(tab.path, s.showHiddenFiles, state.sortField, state.sortOrder, fileTags.value, s.rootExplorerEnabled)
+                else -> container.fileSystemRepository.listDirectory(tab.path, s.showHiddenFiles, state.sortField, state.sortOrder, fileTags.value, s.rootExplorerEnabled, s.shizukuEnabled)
             }
             result.fold(
                 onSuccess = { list -> flow.update { it.copy(items = list, isLoading = false, errorMessage = null, selectedPaths = it.selectedPaths.intersect(list.map(FileItem::path).toSet())) } },
@@ -219,16 +227,60 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
                     .fold(onSuccess = { openViewer(container.fileSystemRepository.toFileItem(it, null)) }, onFailure = { showMessage("Download failed: ${it.message}") })
             }
             item.isDirectory -> navigatePane(paneId, item.path)
-            item.isArchiveFile -> openArchiveInPane(paneId, item.path)
+            item.isArchiveFile -> {
+                if (container.shizukuFileHelper.isRestrictedAndroidPath(item.path)) {
+                    viewModelScope.launch {
+                        container.fileSystemRepository.resolveReadableLocalFile(item, settings.value.shizukuEnabled).fold(
+                            onSuccess = { staged -> openArchiveInPane(paneId, staged.absolutePath) },
+                            onFailure = { showMessage(it.message ?: "Unable to read archive via Shizuku") }
+                        )
+                    }
+                } else {
+                    openArchiveInPane(paneId, item.path)
+                }
+            }
             else -> {
                 viewModelScope.launch { container.settingsRepository.recordRecentPath(item.path) }
-                openViewer(item, siblingList = state.items.filter { it.category == FileCategory.IMAGE })
+                if (container.shizukuFileHelper.isRestrictedAndroidPath(item.path)) {
+                    viewModelScope.launch {
+                        container.fileSystemRepository.resolveReadableLocalFile(item, settings.value.shizukuEnabled).fold(
+                            onSuccess = { staged -> openViewer(container.fileSystemRepository.toFileItem(staged, item.tagColor).copy(name = item.name)) },
+                            onFailure = { showMessage(it.message ?: "Unable to open file via Shizuku") }
+                        )
+                    }
+                } else {
+                    openViewer(item, siblingList = state.items.filter { it.category == FileCategory.IMAGE })
+                }
             }
         }
     }
 
-    fun openFileFromPath(path: String) { File(path).takeIf { it.exists() }?.let { openViewer(container.fileSystemRepository.toFileItem(it, fileTags.value[path])) } }
+    fun openFileFromPath(path: String) {
+        if (container.shizukuFileHelper.isRestrictedAndroidPath(path)) {
+            val stub = FileItem(path = path, name = path.substringAfterLast('/'), isDirectory = false, mimeType = container.fileSystemRepository.guessMimeType(path))
+            viewModelScope.launch {
+                container.fileSystemRepository.resolveReadableLocalFile(stub, settings.value.shizukuEnabled).fold(
+                    onSuccess = { staged -> openViewer(container.fileSystemRepository.toFileItem(staged, fileTags.value[path]).copy(name = stub.name)) },
+                    onFailure = { showMessage(it.message ?: "Unable to open file via Shizuku") }
+                )
+            }
+            return
+        }
+        File(path).takeIf { it.exists() }?.let { openViewer(container.fileSystemRepository.toFileItem(it, fileTags.value[path])) }
+    }
     fun openViewer(item: FileItem, type: ViewerType = ViewerType.AUTO, siblingList: List<FileItem> = emptyList()) {
+        if (container.shizukuFileHelper.isRestrictedAndroidPath(item.path)) {
+            viewModelScope.launch {
+                container.fileSystemRepository.resolveReadableLocalFile(item, settings.value.shizukuEnabled).fold(
+                    onSuccess = { staged ->
+                        val localItem = container.fileSystemRepository.toFileItem(staged, item.tagColor).copy(name = item.name)
+                        _viewerRequest.value = ViewerRequest(localItem, type, listOf(localItem))
+                    },
+                    onFailure = { showMessage(it.message ?: "Unable to open file via Shizuku") }
+                )
+            }
+            return
+        }
         val siblings = siblingList.ifEmpty {
             File(item.path).parentFile?.listFiles()?.filter { it.isFile && FileItem.classifyCategory(false, it.extension.lowercase(Locale.ROOT)) == FileCategory.IMAGE }
                 ?.map { container.fileSystemRepository.toFileItem(it, null) } ?: listOf(item)
@@ -236,9 +288,24 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         _viewerRequest.value = ViewerRequest(item, type, siblings)
     }
     fun closeViewer() { _viewerRequest.value = null }
-    fun showQuickLook(item: FileItem) { _quickLookItem.value = item }
+    fun showQuickLook(item: FileItem) {
+        if (!item.isDirectory && container.shizukuFileHelper.isRestrictedAndroidPath(item.path)) {
+            viewModelScope.launch {
+                container.fileSystemRepository.resolveReadableLocalFile(item, settings.value.shizukuEnabled).fold(
+                    onSuccess = { staged -> _quickLookItem.value = container.fileSystemRepository.toFileItem(staged, item.tagColor).copy(name = item.name) },
+                    onFailure = { _quickLookItem.value = item }
+                )
+            }
+        } else {
+            _quickLookItem.value = item
+        }
+    }
     fun dismissQuickLook() { _quickLookItem.value = null }
-    fun showProperties(item: FileItem) { viewModelScope.launch { _properties.value = container.fileSystemRepository.getFileProperties(item) } }
+    fun showProperties(item: FileItem) {
+        viewModelScope.launch {
+            _properties.value = container.fileSystemRepository.getFileProperties(item, true, settings.value.shizukuEnabled)
+        }
+    }
     fun dismissProperties() { _properties.value = null }
     fun toggleSelection(paneId: PaneId, path: String) { paneMutable(paneId).update { s -> s.copy(selectedPaths = if (path in s.selectedPaths) s.selectedPaths - path else s.selectedPaths + path) } }
     fun selectAll(paneId: PaneId) { paneMutable(paneId).update { s -> s.copy(selectedPaths = s.displayedItems.map(FileItem::path).toSet()) } }
@@ -270,11 +337,11 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         val tab = paneMutable(paneId).value.activeTab
         viewModelScope.launch {
             if (tab.remoteServer != null) container.remoteFileClient.createDirectory(tab.remoteServer, tab.path, name).fold({ loadPane(paneId); showMessage("Created remote folder") }, { showMessage("Error: ${it.message}") })
-            else container.fileSystemRepository.createFolder(tab.path, name, settings.value.rootExplorerEnabled).fold({ loadPane(paneId); showMessage("Created folder $name") }, { showMessage("Error: ${it.message}") })
+            else container.fileSystemRepository.createFolder(tab.path, name, settings.value.rootExplorerEnabled, settings.value.shizukuEnabled).fold({ loadPane(paneId); showMessage("Created folder $name") }, { showMessage("Error: ${it.message}") })
         }
     }
-    fun createFile(paneId: PaneId, name: String) { viewModelScope.launch { container.fileSystemRepository.createFile(paneMutable(paneId).value.activeTab.path, name).fold({ loadPane(paneId); showMessage("Created $name") }, { showMessage("Error: ${it.message}") }) } }
-    fun renameItem(paneId: PaneId, item: FileItem, newName: String) { viewModelScope.launch { container.fileSystemRepository.renameItem(item, newName, settings.value.rootExplorerEnabled).fold({ loadPane(paneId); showMessage("Renamed to $newName") }, { showMessage("Rename failed: ${it.message}") }) } }
+    fun createFile(paneId: PaneId, name: String) { viewModelScope.launch { container.fileSystemRepository.createFile(paneMutable(paneId).value.activeTab.path, name, shizukuEnabled = settings.value.shizukuEnabled).fold({ loadPane(paneId); showMessage("Created $name") }, { showMessage("Error: ${it.message}") }) } }
+    fun renameItem(paneId: PaneId, item: FileItem, newName: String) { viewModelScope.launch { container.fileSystemRepository.renameItem(item, newName, settings.value.rootExplorerEnabled, settings.value.shizukuEnabled).fold({ loadPane(paneId); showMessage("Renamed to $newName") }, { showMessage("Rename failed: ${it.message}") }) } }
     fun deleteItems(paneId: PaneId, items: List<FileItem>, forcePermanent: Boolean = false) {
         val tab = paneMutable(paneId).value.activeTab
         viewModelScope.launch {
@@ -283,7 +350,7 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
                 clearSelection(paneId); loadPane(paneId); showMessage("Deleted $ok remote item(s)")
             } else {
                 val useBin = settings.value.useRecycleBin && !forcePermanent
-                container.fileSystemRepository.deleteItems(items, useBin, settings.value.rootExplorerEnabled).fold(
+                container.fileSystemRepository.deleteItems(items, useBin, settings.value.rootExplorerEnabled, settings.value.shizukuEnabled).fold(
                     { c -> clearSelection(paneId); refreshAllPanes(); showMessage(if (useBin) "Moved $c item(s) to Recycle Bin" else "Deleted $c item(s)") },
                     { showMessage("Delete failed: ${it.message}") }
                 )
@@ -328,7 +395,103 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     }
     fun setTag(path: String, color: TagColor?) { viewModelScope.launch { container.settingsRepository.setFileTag(path, color); refreshAllPanes() } }
     fun toggleHiddenFiles() { viewModelScope.launch { container.settingsRepository.updateSettings { it.copy(showHiddenFiles = !it.showHiddenFiles) }; refreshAllPanes() } }
-    fun updateSettings(transform: (AppSettings) -> AppSettings) { viewModelScope.launch { container.settingsRepository.updateSettings(transform) } }
+    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        viewModelScope.launch {
+            container.settingsRepository.updateSettings(transform)
+            refreshVolumes()
+        }
+    }
+
+    fun refreshShizukuStatus() {
+        val st = container.shizukuFileHelper.refreshStatus()
+        showMessage("Shizuku: ${st.summaryLabel}")
+    }
+
+    fun setShizukuEnabled(enabled: Boolean) {
+        if (!enabled) {
+            container.shizukuFileHelper.unbind()
+            viewModelScope.launch {
+                container.settingsRepository.updateSettings { it.copy(shizukuEnabled = false) }
+                refreshAllPanes()
+                showMessage("Shizuku access disabled")
+            }
+            return
+        }
+        val st = container.shizukuFileHelper.refreshStatus()
+        if (!st.isBinderAlive) {
+            showMessage("Start the Shizuku service first, then enable Shizuku access.")
+            return
+        }
+        if (st.hasPermission) {
+            viewModelScope.launch {
+                container.settingsRepository.updateSettings { it.copy(shizukuEnabled = true) }
+                val bound = container.shizukuFileHelper.ensureBound() != null
+                refreshAllPanes()
+                showMessage(if (bound) "Shizuku connected for /Android/data" else "Shizuku enabled — open /Android/data to connect")
+            }
+        } else {
+            val launched = container.shizukuFileHelper.requestPermission { granted ->
+                viewModelScope.launch {
+                    if (granted) {
+                        container.settingsRepository.updateSettings { it.copy(shizukuEnabled = true) }
+                        val bound = container.shizukuFileHelper.ensureBound() != null
+                        refreshAllPanes()
+                        showMessage(if (bound) "Shizuku authorized & connected for /Android/data" else "Shizuku authorized for /Android/data")
+                    } else {
+                        showMessage("Shizuku permission denied")
+                    }
+                }
+            }
+            if (!launched) showMessage("Unable to prompt Shizuku permission. Ensure Shizuku v11+ is running.")
+        }
+    }
+
+    fun authorizeShizuku() {
+        val st = container.shizukuFileHelper.refreshStatus()
+        if (!st.isBinderAlive) {
+            showMessage(if (st.isAppInstalled) "Open the Shizuku app and start the service first." else "Install and start the Shizuku app to read /Android/data without root.")
+            return
+        }
+        if (st.hasPermission) {
+            viewModelScope.launch {
+                container.settingsRepository.updateSettings { it.copy(shizukuEnabled = true) }
+                val bound = container.shizukuFileHelper.ensureBound() != null
+                refreshAllPanes()
+                showMessage(if (bound) "Shizuku service connected" else "Shizuku permission already granted")
+            }
+            return
+        }
+        val launched = container.shizukuFileHelper.requestPermission { granted ->
+            viewModelScope.launch {
+                if (granted) {
+                    container.settingsRepository.updateSettings { it.copy(shizukuEnabled = true) }
+                    container.shizukuFileHelper.ensureBound()
+                    refreshAllPanes()
+                    showMessage("Shizuku permission granted")
+                } else {
+                    showMessage("Shizuku permission denied")
+                }
+            }
+        }
+        if (!launched) showMessage("Unable to request Shizuku permission")
+    }
+
+    fun openAndroidDataFolder(obb: Boolean = false) {
+        val targetPath = if (obb) container.shizukuFileHelper.getAndroidObbPath() else container.shizukuFileHelper.getAndroidDataPath()
+        if (!settings.value.shizukuEnabled) {
+            val st = container.shizukuFileHelper.refreshStatus()
+            if (st.isReady) {
+                viewModelScope.launch {
+                    container.settingsRepository.updateSettings { it.copy(shizukuEnabled = true) }
+                    refreshVolumes()
+                    navigateActivePane(targetPath)
+                }
+                return
+            }
+        }
+        navigateActivePane(targetPath)
+    }
+
     fun loadRecents() { viewModelScope.launch { _recentItems.value = container.fileSystemRepository.getRecentFiles(80, fileTags.value) } }
     fun showMessage(msg: String) { _snackbarMessage.value = msg }
     fun consumeMessage() { _snackbarMessage.value = null }

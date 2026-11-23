@@ -27,6 +27,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
@@ -69,9 +70,11 @@ class FileOperationService : Service() {
         val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0
         ServiceCompat.startForeground(this, NOTIFICATION_ID, buildNotification(initial), fgType)
 
-        val repo = (application as FinderXApp).container.fileSystemRepository
+        val container = (application as FinderXApp).container
+        val repo = container.fileSystemRepository
         serviceScope.launch {
             try {
+                val shizukuEnabled = container.settingsRepository.settingsFlow.first().shizukuEnabled
                 sources.forEachIndexed { idx, src ->
                     if (isCancelled.get()) return@forEachIndexed
                     updateProgress((_progress.value ?: initial).copy(currentFileName = src.name, processedItems = idx))
@@ -85,7 +88,8 @@ class FileOperationService : Service() {
                             _progress.value?.let { updateProgress(it.copy(processedBytes = processedBytes)) }
                         },
                         isCancelled = { isCancelled.get() },
-                        waitWhilePaused = { while (isPaused.get() && !isCancelled.get()) delay(150) }
+                        waitWhilePaused = { while (isPaused.get() && !isCancelled.get()) delay(150) },
+                        shizukuEnabled = shizukuEnabled
                     )
                 }
                 _progress.update { it?.copy(processedItems = sources.size, processedBytes = totalBytes, isCompleted = !isCancelled.get(), isCancelled = isCancelled.get()) }
