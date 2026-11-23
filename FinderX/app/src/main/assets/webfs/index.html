@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FinderX WebFS</title>
+  <style>
+    :root { --bg:#ececef; --window:rgba(255,255,255,0.92); --sidebar:rgba(244,244,247,0.92); --border:rgba(0,0,0,0.10); --text:#1d1d1f; --muted:#6e6e73; --accent:#007aff; --accent-soft:rgba(0,122,255,0.12); --danger:#ff3b30; --radius:12px; }
+    @media (prefers-color-scheme: dark) { :root { --bg:#161618; --window:rgba(28,28,30,0.94); --sidebar:rgba(36,36,38,0.94); --border:rgba(255,255,255,0.12); --text:#f5f5f7; --muted:#98989d; --accent:#0a84ff; --accent-soft:rgba(10,132,255,0.22); } }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { font-family:-apple-system,BlinkMacSystemFont,"Inter","Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); min-height:100vh; padding:16px; display:flex; justify-content:center; }
+    .window { width:100%; max-width:1120px; background:var(--window); border:0.5px solid var(--border); border-radius:var(--radius); box-shadow:0 20px 50px rgba(0,0,0,0.14); overflow:hidden; display:flex; flex-direction:column; min-height:calc(100vh - 32px); }
+    .topbar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; background:var(--sidebar); border-bottom:0.5px solid var(--border); }
+    .brand { display:flex; align-items:center; gap:10px; font-weight:600; font-size:15px; }
+    .lights { display:flex; gap:7px; }
+    .dot { width:11px; height:11px; border-radius:50%; }
+    .dot.r { background:#ff5f57; } .dot.y { background:#febc2e; } .dot.g { background:#28c840; }
+    .actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+    input[type="search"] { padding:6px 11px; border-radius:8px; border:0.5px solid var(--border); background:var(--window); color:var(--text); font-size:13px; outline:none; }
+    button,.btn { border:0.5px solid var(--border); background:var(--window); color:var(--text); padding:6px 12px; border-radius:8px; font-size:13px; font-weight:500; cursor:pointer; text-decoration:none; display:inline-flex; align-items:center; gap:6px; }
+    button.primary { background:var(--accent); border-color:transparent; color:#fff; }
+    button.danger { color:var(--danger); }
+    button:disabled { opacity:0.45; cursor:not-allowed; }
+    .breadcrumbs { padding:10px 16px; border-bottom:0.5px solid var(--border); display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:13px; color:var(--muted); }
+    .crumb { cursor:pointer; color:var(--accent); padding:2px 6px; border-radius:6px; }
+    .crumb:hover { background:var(--accent-soft); }
+    .dropzone { flex:1; padding:8px 16px 20px; position:relative; overflow-x:auto; }
+    .dropzone.dragging { outline:2px dashed var(--accent); outline-offset:-8px; background:var(--accent-soft); }
+    table { width:100%; border-collapse:collapse; font-size:13.5px; }
+    th { text-align:left; font-size:11.5px; font-weight:600; text-transform:uppercase; letter-spacing:0.04em; color:var(--muted); padding:10px 8px; border-bottom:0.5px solid var(--border); }
+    td { padding:10px 8px; border-bottom:0.5px solid var(--border); vertical-align:middle; }
+    tr:hover td { background:var(--accent-soft); }
+    .name-cell { display:flex; align-items:center; gap:10px; cursor:pointer; font-weight:500; }
+    .badge { display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; border-radius:7px; font-size:11px; font-weight:700; flex-shrink:0; }
+    .badge.dir { background:rgba(0,122,255,0.16); color:var(--accent); }
+    .badge.file { background:rgba(142,142,147,0.16); color:var(--muted); }
+    .row-actions { display:flex; gap:6px; justify-content:flex-end; }
+    .statusbar { padding:10px 16px; border-top:0.5px solid var(--border); background:var(--sidebar); display:flex; justify-content:space-between; font-size:12px; color:var(--muted); }
+    .hidden { display:none; }
+    @media (max-width:680px) { body { padding:0; } .window { border-radius:0; min-height:100vh; } .col-date { display:none; } }
+  </style>
+</head>
+<body>
+  <div class="window">
+    <header class="topbar">
+      <div class="brand"><div class="lights"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div><span>FinderX WebFS</span></div>
+      <div class="actions">
+        <input id="searchInput" type="search" placeholder="Filter files..." />
+        <button id="btnRefresh" type="button">Refresh</button>
+        <button id="btnZipDir" type="button">Download Folder ZIP</button>
+        <button id="btnMkdir" type="button">New Folder</button>
+        <button id="btnUpload" class="primary" type="button">Upload Files</button>
+        <input id="fileInput" type="file" multiple class="hidden" />
+      </div>
+    </header>
+    <nav id="breadcrumbs" class="breadcrumbs"></nav>
+    <main id="dropzone" class="dropzone">
+      <table>
+        <thead><tr><th>Name</th><th style="width:110px;">Size</th><th class="col-date" style="width:170px;">Modified</th><th style="width:230px;text-align:right;">Actions</th></tr></thead>
+        <tbody id="fileRows"></tbody>
+      </table>
+    </main>
+    <footer class="statusbar"><span id="statusText">Loading...</span><span>WebDAV endpoint: <strong>/dav/</strong></span></footer>
+  </div>
+  <script>
+    let currentPath="",currentItems=[],readOnly=false;
+    const rowsEl=document.getElementById("fileRows"),crumbsEl=document.getElementById("breadcrumbs"),statusEl=document.getElementById("statusText"),searchEl=document.getElementById("searchInput"),fileInput=document.getElementById("fileInput"),dropzone=document.getElementById("dropzone");
+    const fmtSize=b=>{if(b<0)return"—";if(b<1024)return b+" B";const u=["KB","MB","GB","TB"];let v=b/1024,i=0;while(v>=1024&&i<u.length-1){v/=1024;i++;}return v.toFixed(1)+" "+u[i];};
+    const esc=s=>s.replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+    const join=(a,b)=>a?a+"/"+b:b;
+    async function loadDir(path){currentPath=path.replace(/^\/+|\/+$/g,"");statusEl.textContent="Loading /"+currentPath+"...";try{const r=await fetch("/api/list?path="+encodeURIComponent(currentPath));if(!r.ok)throw new Error("HTTP "+r.status);const d=await r.json();readOnly=Boolean(d.readOnly);currentItems=d.items||[];document.getElementById("btnMkdir").disabled=readOnly;document.getElementById("btnUpload").disabled=readOnly;renderCrumbs();renderRows();statusEl.textContent=currentItems.length+" items"+(readOnly?" • Read-only":"");}catch(e){statusEl.textContent="Error: "+e.message;}}
+    function renderCrumbs(){const parts=currentPath?currentPath.split("/"):[];let html='<span class="crumb" data-path="">Root</span>',acc="";for(const p of parts){acc=acc?acc+"/"+p:p;html+='<span>/</span><span class="crumb" data-path="'+esc(acc)+'">'+esc(p)+'</span>';}crumbsEl.innerHTML=html;crumbsEl.querySelectorAll(".crumb").forEach(el=>el.onclick=()=>loadDir(el.dataset.path||""));}
+    function renderRows(){const q=searchEl.value.trim().toLowerCase(),list=currentItems.filter(it=>!q||it.name.toLowerCase().includes(q));if(!list.length){rowsEl.innerHTML='<tr><td colspan="4" style="text-align:center;color:var(--muted);padding:32px;">This folder is empty.</td></tr>';return;}rowsEl.innerHTML=list.map(it=>{const full=join(currentPath,it.name),ext=it.isDirectory?"DIR":(it.name.includes(".")?it.name.split(".").pop().slice(0,4).toUpperCase():"FILE"),dl=it.isDirectory?"/api/zip?path="+encodeURIComponent(full):"/api/download?path="+encodeURIComponent(full);return `<tr><td><div class="name-cell" data-dir="${it.isDirectory}" data-path="${esc(full)}"><span class="badge ${it.isDirectory?"dir":"file"}">${esc(ext)}</span><span>${esc(it.name)}</span></div></td><td>${it.isDirectory?"Folder":fmtSize(it.size)}</td><td class="col-date">${new Date(it.lastModified).toLocaleString()}</td><td><div class="row-actions"><a class="btn" href="${dl}">${it.isDirectory?"ZIP":"Download"}</a>${readOnly?"":`<button type="button" data-action="rename" data-path="${esc(full)}" data-name="${esc(it.name)}">Rename</button>`}${readOnly?"":`<button type="button" class="danger" data-action="delete" data-path="${esc(full)}" data-name="${esc(it.name)}">Delete</button>`}</div></td></tr>`;}).join("");rowsEl.querySelectorAll(".name-cell").forEach(el=>el.onclick=()=>{if(el.dataset.dir==="true")loadDir(el.dataset.path);else window.location.href="/api/download?path="+encodeURIComponent(el.dataset.path);});rowsEl.querySelectorAll("button[data-action='rename']").forEach(b=>b.onclick=async()=>{const n=prompt("Rename to:",b.dataset.name);if(!n||n===b.dataset.name)return;const r=await fetch("/api/rename?path="+encodeURIComponent(b.dataset.path)+"&newName="+encodeURIComponent(n),{method:"POST"});if(r.ok)loadDir(currentPath);else alert("Rename failed");});rowsEl.querySelectorAll("button[data-action='delete']").forEach(b=>b.onclick=async()=>{if(!confirm("Delete '"+b.dataset.name+"' permanently?"))return;const r=await fetch("/api/delete?path="+encodeURIComponent(b.dataset.path),{method:"DELETE"});if(r.ok)loadDir(currentPath);else alert("Delete failed");});}
+    async function uploadFiles(files){if(readOnly||!files.length)return;for(const f of files){statusEl.textContent="Uploading "+f.name+"...";const r=await fetch("/api/upload?path="+encodeURIComponent(currentPath)+"&name="+encodeURIComponent(f.name),{method:"POST",body:f});if(!r.ok){alert("Upload failed for "+f.name);break;}}await loadDir(currentPath);}
+    document.getElementById("btnRefresh").onclick=()=>loadDir(currentPath);
+    document.getElementById("btnZipDir").onclick=()=>window.location.href="/api/zip?path="+encodeURIComponent(currentPath);
+    document.getElementById("btnMkdir").onclick=async()=>{const n=prompt("New folder name:");if(!n)return;const r=await fetch("/api/mkdir?path="+encodeURIComponent(currentPath)+"&name="+encodeURIComponent(n),{method:"POST"});if(r.ok)loadDir(currentPath);};
+    document.getElementById("btnUpload").onclick=()=>fileInput.click();
+    fileInput.onchange=()=>{uploadFiles(fileInput.files);fileInput.value="";};
+    searchEl.oninput=renderRows;
+    dropzone.ondragover=e=>{e.preventDefault();if(!readOnly)dropzone.classList.add("dragging");};
+    dropzone.ondragleave=()=>dropzone.classList.remove("dragging");
+    dropzone.ondrop=e=>{e.preventDefault();dropzone.classList.remove("dragging");if(e.dataTransfer&&e.dataTransfer.files)uploadFiles(e.dataTransfer.files);};
+    loadDir("");
+  </script>
+</body>
+</html>

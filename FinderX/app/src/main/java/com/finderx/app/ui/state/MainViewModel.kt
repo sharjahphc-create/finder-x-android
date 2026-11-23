@@ -1,0 +1,351 @@
+package com.finderx.app.ui.state
+
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.finderx.app.data.model.AppSettings
+import com.finderx.app.data.model.ArchiveFormat
+import com.finderx.app.data.model.BookmarkItem
+import com.finderx.app.data.model.ConflictRequest
+import com.finderx.app.data.model.FileCategory
+import com.finderx.app.data.model.FileItem
+import com.finderx.app.data.model.FileOperationProgress
+import com.finderx.app.data.model.FileProperties
+import com.finderx.app.data.model.SavedServer
+import com.finderx.app.data.model.SearchQuery
+import com.finderx.app.data.model.SortField
+import com.finderx.app.data.model.SortOrder
+import com.finderx.app.data.model.StorageVolumeInfo
+import com.finderx.app.data.model.TagColor
+import com.finderx.app.data.model.ViewMode
+import com.finderx.app.di.AppContainer
+import com.finderx.app.service.FileOperationService
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Locale
+import java.util.UUID
+
+class MainViewModel(val container: AppContainer) : ViewModel() {
+
+    private val primaryRoot = container.fileSystemRepository.getPrimaryStoragePath()
+
+    val settings: StateFlow<AppSettings> = container.settingsRepository.settingsFlow.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
+    val bookmarks: StateFlow<List<BookmarkItem>> = container.settingsRepository.bookmarksFlow.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    val fileTags: StateFlow<Map<String, TagColor>> = container.settingsRepository.tagsFlow.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+    val savedServers: StateFlow<List<SavedServer>> = container.secureCredentialStore.servers
+    val operationProgress: StateFlow<FileOperationProgress?> = FileOperationService.progress
+    val conflictRequest: StateFlow<ConflictRequest?> = FileOperationService.conflictRequest
+
+    private val _storageVolumes = MutableStateFlow<List<StorageVolumeInfo>>(emptyList())
+    val storageVolumes: StateFlow<List<StorageVolumeInfo>> = _storageVolumes.asStateFlow()
+
+    private val _currentSection = MutableStateFlow(AppSection.FILES)
+    val currentSection: StateFlow<AppSection> = _currentSection.asStateFlow()
+
+    private val _dualPaneEnabled = MutableStateFlow(false)
+    val dualPaneEnabled: StateFlow<Boolean> = _dualPaneEnabled.asStateFlow()
+
+    private val _activePaneId = MutableStateFlow(PaneId.LEFT)
+    val activePaneId: StateFlow<PaneId> = _activePaneId.asStateFlow()
+
+    private val _leftPane = MutableStateFlow(PaneState(PaneId.LEFT, listOf(BrowserTab(path = primaryRoot, title = "Internal"))))
+    val leftPane: StateFlow<PaneState> = _leftPane.asStateFlow()
+
+    private val _rightPane = MutableStateFlow(PaneState(PaneId.RIGHT, listOf(BrowserTab(path = "$primaryRoot/Download", title = "Download"))))
+    val rightPane: StateFlow<PaneState> = _rightPane.asStateFlow()
+
+    private val _clipboard = MutableStateFlow<ClipboardState?>(null)
+    val clipboard: StateFlow<ClipboardState?> = _clipboard.asStateFlow()
+
+    private val _quickLookItem = MutableStateFlow<FileItem?>(null)
+    val quickLookItem: StateFlow<FileItem?> = _quickLookItem.asStateFlow()
+
+    private val _properties = MutableStateFlow<FileProperties?>(null)
+    val properties: StateFlow<FileProperties?> = _properties.asStateFlow()
+
+    private val _viewerRequest = MutableStateFlow<ViewerRequest?>(null)
+    val viewerRequest: StateFlow<ViewerRequest?> = _viewerRequest.asStateFlow()
+
+    private val _pendingArchivePassword = MutableStateFlow<PendingArchivePrompt?>(null)
+    val pendingArchivePassword: StateFlow<PendingArchivePrompt?> = _pendingArchivePassword.asStateFlow()
+
+    private val _recentItems = MutableStateFlow<List<FileItem>>(emptyList())
+    val recentItems: StateFlow<List<FileItem>> = _recentItems.asStateFlow()
+
+    private val _tagFilter = MutableStateFlow(TagFilterState())
+    val tagFilter: StateFlow<TagFilterState> = _tagFilter.asStateFlow()
+
+    private val _snackbarMessage = MutableStateFlow<String?>(null)
+    val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    init {
+        FileOperationService.onOperationFinishedCallback = { refreshAllPanes() }
+        viewModelScope.launch {
+            val s = container.settingsRepository.settingsFlow.first()
+            _dualPaneEnabled.value = s.dualPaneDefault
+            val leftStart = s.lastLeftPanePath.takeIf { it.isNotBlank() && (it.startsWith("content://") || File(it).exists()) } ?: primaryRoot
+            val rightStart = s.lastRightPanePath.takeIf { it.isNotBlank() && (it.startsWith("content://") || File(it).exists()) }
+                ?: File(primaryRoot, "Download").takeIf { it.exists() }?.absolutePath ?: primaryRoot
+
+            _leftPane.update { it.copy(tabs = listOf(BrowserTab(path = leftStart, title = folderTitle(leftStart))), viewMode = s.defaultViewMode, sortField = s.defaultSortField, sortOrder = s.defaultSortOrder) }
+            _rightPane.update { it.copy(tabs = listOf(BrowserTab(path = rightStart, title = folderTitle(rightStart))), viewMode = s.defaultViewMode, sortField = s.defaultSortField, sortOrder = s.defaultSortOrder) }
+            container.recycleBinManager.autoCleanExpired(s.recycleBinRetentionDays)
+            refreshVolumes()
+            loadPane(PaneId.LEFT)
+            loadPane(PaneId.RIGHT)
+        }
+    }
+
+    fun selectSection(section: AppSection) { _currentSection.value = section; if (section == AppSection.RECENTS) loadRecents() }
+    fun openTagFilter(tag: TagColor) {
+        _currentSection.value = AppSection.TAG_FILTER
+        viewModelScope.launch {
+            val tagged = fileTags.value.filterValues { it == tag }.keys.mapNotNull { p -> File(p).takeIf { it.exists() }?.let { container.fileSystemRepository.toFileItem(it, tag) } }
+            _tagFilter.value = TagFilterState(tag, tagged)
+        }
+    }
+    fun toggleDualPane() { val next = !_dualPaneEnabled.value; _dualPaneEnabled.value = next; if (next) loadPane(PaneId.RIGHT) }
+    fun setActivePane(paneId: PaneId) { _activePaneId.value = paneId }
+    private fun paneMutable(paneId: PaneId) = if (paneId == PaneId.LEFT) _leftPane else _rightPane
+    fun otherPane(paneId: PaneId) = if (paneId == PaneId.LEFT) PaneId.RIGHT else PaneId.LEFT
+    fun refreshVolumes() { viewModelScope.launch { _storageVolumes.value = container.fileSystemRepository.getStorageVolumes(settings.value.rootExplorerEnabled) } }
+    fun onSafTreeAdded(uri: Uri) { refreshVolumes(); navigatePane(_activePaneId.value, uri.toString()); showMessage("External volume mounted via SAF") }
+    fun refreshAllPanes() { refreshVolumes(); loadPane(PaneId.LEFT); if (_dualPaneEnabled.value) loadPane(PaneId.RIGHT) }
+    fun navigateActivePane(path: String) { _currentSection.value = AppSection.FILES; navigatePane(_activePaneId.value, path) }
+
+    fun navigatePane(paneId: PaneId, newPath: String) {
+        val tab = paneMutable(paneId).value.activeTab
+        replaceActiveTab(paneId, tab.copy(path = newPath, title = folderTitle(newPath), backStack = if (tab.path != newPath) tab.backStack + tab.path else tab.backStack, forwardStack = emptyList(), archiveContainerPath = null, archiveInternalPrefix = "", remoteServer = null))
+        persistLastPath(paneId, newPath)
+        loadPane(paneId)
+    }
+
+    fun openRemoteServerInPane(server: SavedServer, remotePath: String = server.basePath.ifBlank { "/" }) {
+        val paneId = _activePaneId.value; _currentSection.value = AppSection.FILES
+        val tab = paneMutable(paneId).value.activeTab
+        replaceActiveTab(paneId, tab.copy(path = remotePath, title = "${server.displayName}: ${remotePath.substringAfterLast('/').ifEmpty { "/" }}", backStack = tab.backStack + tab.path, forwardStack = emptyList(), archiveContainerPath = null, archiveInternalPrefix = "", remoteServer = server))
+        loadPane(paneId)
+    }
+
+    fun openArchiveInPane(paneId: PaneId, archivePath: String, internalPrefix: String = "", password: String? = null) {
+        val tab = paneMutable(paneId).value.activeTab
+        val title = if (internalPrefix.isBlank()) File(archivePath).name else internalPrefix.substringAfterLast('/')
+        replaceActiveTab(paneId, tab.copy(path = if (internalPrefix.isBlank()) archivePath else "$archivePath!/$internalPrefix", title = title, backStack = tab.backStack + tab.path, forwardStack = emptyList(), archiveContainerPath = archivePath, archiveInternalPrefix = internalPrefix, archivePassword = password ?: tab.archivePassword, remoteServer = null))
+        loadPane(paneId)
+    }
+
+    fun goBack(paneId: PaneId): Boolean {
+        val tab = paneMutable(paneId).value.activeTab
+        if (tab.backStack.isEmpty()) return false
+        val prev = tab.backStack.last()
+        replaceActiveTab(paneId, tab.copy(path = prev, title = folderTitle(prev), backStack = tab.backStack.dropLast(1), forwardStack = listOf(tab.path) + tab.forwardStack,
+            archiveContainerPath = if (prev.contains("!/")) prev.substringBefore("!/") else null,
+            archiveInternalPrefix = if (prev.contains("!/")) prev.substringAfter("!/") else "",
+            remoteServer = if (tab.remoteServer != null && prev.startsWith("/")) tab.remoteServer else null))
+        loadPane(paneId); return true
+    }
+
+    fun goForward(paneId: PaneId) {
+        val tab = paneMutable(paneId).value.activeTab
+        if (tab.forwardStack.isEmpty()) return
+        val next = tab.forwardStack.first()
+        replaceActiveTab(paneId, tab.copy(path = next, title = folderTitle(next), backStack = tab.backStack + tab.path, forwardStack = tab.forwardStack.drop(1)))
+        loadPane(paneId)
+    }
+
+    fun addTab(paneId: PaneId) {
+        val flow = paneMutable(paneId)
+        val path = flow.value.activeTab.path.takeUnless { it.contains("!/") } ?: primaryRoot
+        flow.update { s -> val next = s.tabs + BrowserTab(path = path, title = folderTitle(path)); s.copy(tabs = next, activeTabIndex = next.lastIndex, selectedPaths = emptySet()) }
+        loadPane(paneId)
+    }
+
+    fun selectTab(paneId: PaneId, index: Int) {
+        paneMutable(paneId).update { s -> s.copy(activeTabIndex = index.coerceIn(0, s.tabs.lastIndex), selectedPaths = emptySet(), activeSearch = null) }
+        loadPane(paneId)
+    }
+
+    fun closeTab(paneId: PaneId, index: Int) {
+        val flow = paneMutable(paneId); if (flow.value.tabs.size <= 1) return
+        flow.update { s -> val next = s.tabs.filterIndexed { i, _ -> i != index }; s.copy(tabs = next, activeTabIndex = s.activeTabIndex.coerceAtMost(next.lastIndex), selectedPaths = emptySet()) }
+        loadPane(paneId)
+    }
+
+    fun loadPane(paneId: PaneId) {
+        val flow = paneMutable(paneId); val state = flow.value; val tab = state.activeTab
+        flow.update { it.copy(isLoading = true, errorMessage = null, activeSearch = null) }
+        viewModelScope.launch {
+            val s = settings.value
+            val result = when {
+                tab.archiveContainerPath != null -> container.archiveManager.listVirtualDirectory(File(tab.archiveContainerPath), tab.archiveInternalPrefix, tab.archivePassword)
+                tab.remoteServer != null -> container.remoteFileClient.listDirectory(tab.remoteServer, tab.path)
+                else -> container.fileSystemRepository.listDirectory(tab.path, s.showHiddenFiles, state.sortField, state.sortOrder, fileTags.value, s.rootExplorerEnabled)
+            }
+            result.fold(
+                onSuccess = { list -> flow.update { it.copy(items = list, isLoading = false, errorMessage = null, selectedPaths = it.selectedPaths.intersect(list.map(FileItem::path).toSet())) } },
+                onFailure = { err ->
+                    val msg = err.message ?: "Unable to read location"
+                    if (tab.archiveContainerPath != null && msg.contains("password", true)) _pendingArchivePassword.value = PendingArchivePrompt(tab.archiveContainerPath, paneId, false)
+                    flow.update { it.copy(isLoading = false, errorMessage = msg) }
+                }
+            )
+        }
+    }
+
+    fun onItemClicked(paneId: PaneId, item: FileItem) {
+        _activePaneId.value = paneId
+        val state = paneMutable(paneId).value
+        if (state.selectedPaths.isNotEmpty()) { toggleSelection(paneId, item.path); return }
+        val tab = state.activeTab
+        when {
+            item.isArchiveEntry && item.isDirectory -> openArchiveInPane(paneId, item.archiveContainerPath ?: return, item.archiveInternalPath.orEmpty(), tab.archivePassword)
+            item.isArchiveEntry -> viewModelScope.launch {
+                container.archiveManager.extractSingleEntryToCache(File(item.archiveContainerPath ?: return@launch), item.archiveInternalPath ?: return@launch, container.appContext.cacheDir, tab.archivePassword)
+                    .fold(onSuccess = { openViewer(container.fileSystemRepository.toFileItem(it, null)) }, onFailure = { showMessage("Archive preview failed: ${it.message}") })
+            }
+            item.isRemote && item.isDirectory -> openRemoteServerInPane(tab.remoteServer ?: return, item.path)
+            item.isRemote -> viewModelScope.launch {
+                val srv = tab.remoteServer ?: return@launch
+                showMessage("Downloading ${item.name}...")
+                container.remoteFileClient.downloadFile(srv, item.path, File(container.appContext.cacheDir, "remote_preview/${item.name}"))
+                    .fold(onSuccess = { openViewer(container.fileSystemRepository.toFileItem(it, null)) }, onFailure = { showMessage("Download failed: ${it.message}") })
+            }
+            item.isDirectory -> navigatePane(paneId, item.path)
+            item.isArchiveFile -> openArchiveInPane(paneId, item.path)
+            else -> {
+                viewModelScope.launch { container.settingsRepository.recordRecentPath(item.path) }
+                openViewer(item, siblingList = state.items.filter { it.category == FileCategory.IMAGE })
+            }
+        }
+    }
+
+    fun openFileFromPath(path: String) { File(path).takeIf { it.exists() }?.let { openViewer(container.fileSystemRepository.toFileItem(it, fileTags.value[path])) } }
+    fun openViewer(item: FileItem, type: ViewerType = ViewerType.AUTO, siblingList: List<FileItem> = emptyList()) {
+        val siblings = siblingList.ifEmpty {
+            File(item.path).parentFile?.listFiles()?.filter { it.isFile && FileItem.classifyCategory(false, it.extension.lowercase(Locale.ROOT)) == FileCategory.IMAGE }
+                ?.map { container.fileSystemRepository.toFileItem(it, null) } ?: listOf(item)
+        }
+        _viewerRequest.value = ViewerRequest(item, type, siblings)
+    }
+    fun closeViewer() { _viewerRequest.value = null }
+    fun showQuickLook(item: FileItem) { _quickLookItem.value = item }
+    fun dismissQuickLook() { _quickLookItem.value = null }
+    fun showProperties(item: FileItem) { viewModelScope.launch { _properties.value = container.fileSystemRepository.getFileProperties(item) } }
+    fun dismissProperties() { _properties.value = null }
+    fun toggleSelection(paneId: PaneId, path: String) { paneMutable(paneId).update { s -> s.copy(selectedPaths = if (path in s.selectedPaths) s.selectedPaths - path else s.selectedPaths + path) } }
+    fun selectAll(paneId: PaneId) { paneMutable(paneId).update { s -> s.copy(selectedPaths = s.displayedItems.map(FileItem::path).toSet()) } }
+    fun clearSelection(paneId: PaneId) { paneMutable(paneId).update { it.copy(selectedPaths = emptySet()) } }
+    fun setViewMode(paneId: PaneId, mode: ViewMode) { paneMutable(paneId).update { it.copy(viewMode = mode) } }
+    fun setSort(paneId: PaneId, field: SortField, order: SortOrder) { paneMutable(paneId).update { s -> s.copy(sortField = field, sortOrder = order, items = container.fileSystemRepository.sortItems(s.items, field, order)) } }
+    fun runSearch(paneId: PaneId, query: SearchQuery) {
+        val flow = paneMutable(paneId); val root = flow.value.activeTab.path
+        flow.update { it.copy(isLoading = true, activeSearch = query) }
+        viewModelScope.launch { flow.update { it.copy(items = container.fileSystemRepository.searchFiles(root, query, settings.value.showHiddenFiles, fileTags.value), isLoading = false) } }
+    }
+    fun clearSearch(paneId: PaneId) { paneMutable(paneId).update { it.copy(activeSearch = null, filterText = "") }; loadPane(paneId) }
+    fun copyToClipboard(items: List<FileItem>, isCut: Boolean) { if (items.isNotEmpty()) { _clipboard.value = ClipboardState(items, isCut); showMessage("${if (isCut) "Cut" else "Copied"} ${items.size} item(s)") } }
+    fun pasteIntoPane(paneId: PaneId) {
+        val clip = _clipboard.value ?: return; val dest = paneMutable(paneId).value.activeTab.path
+        if (dest.startsWith("content://") || dest.contains("!/")) { showMessage("Direct paste requires a local folder"); return }
+        FileOperationService.startTransfer(container.appContext, clip.items.map(FileItem::path), dest, clip.isCut)
+        if (clip.isCut) _clipboard.value = null; clearSelection(PaneId.LEFT); clearSelection(PaneId.RIGHT)
+    }
+    fun copyOrMoveSelectedToOtherPane(sourcePane: PaneId, isMove: Boolean) {
+        val sel = paneMutable(sourcePane).value.selectedItems; if (sel.isEmpty()) { showMessage("Select files first"); return }
+        transferPathsToPath(sel.map(FileItem::path), paneMutable(otherPane(sourcePane)).value.activeTab.path, isMove); clearSelection(sourcePane)
+    }
+    fun transferPathsToPath(sourcePaths: List<String>, targetDirPath: String, isMove: Boolean) {
+        if (sourcePaths.isEmpty() || targetDirPath.startsWith("content://") || targetDirPath.contains("!/")) { showMessage("Target pane must be a local folder"); return }
+        FileOperationService.startTransfer(container.appContext, sourcePaths, targetDirPath, isMove)
+    }
+    fun createFolder(paneId: PaneId, name: String) {
+        val tab = paneMutable(paneId).value.activeTab
+        viewModelScope.launch {
+            if (tab.remoteServer != null) container.remoteFileClient.createDirectory(tab.remoteServer, tab.path, name).fold({ loadPane(paneId); showMessage("Created remote folder") }, { showMessage("Error: ${it.message}") })
+            else container.fileSystemRepository.createFolder(tab.path, name, settings.value.rootExplorerEnabled).fold({ loadPane(paneId); showMessage("Created folder $name") }, { showMessage("Error: ${it.message}") })
+        }
+    }
+    fun createFile(paneId: PaneId, name: String) { viewModelScope.launch { container.fileSystemRepository.createFile(paneMutable(paneId).value.activeTab.path, name).fold({ loadPane(paneId); showMessage("Created $name") }, { showMessage("Error: ${it.message}") }) } }
+    fun renameItem(paneId: PaneId, item: FileItem, newName: String) { viewModelScope.launch { container.fileSystemRepository.renameItem(item, newName, settings.value.rootExplorerEnabled).fold({ loadPane(paneId); showMessage("Renamed to $newName") }, { showMessage("Rename failed: ${it.message}") }) } }
+    fun deleteItems(paneId: PaneId, items: List<FileItem>, forcePermanent: Boolean = false) {
+        val tab = paneMutable(paneId).value.activeTab
+        viewModelScope.launch {
+            if (tab.remoteServer != null) {
+                var ok = 0; items.forEach { if (container.remoteFileClient.delete(tab.remoteServer, it.path, it.isDirectory).isSuccess) ok++ }
+                clearSelection(paneId); loadPane(paneId); showMessage("Deleted $ok remote item(s)")
+            } else {
+                val useBin = settings.value.useRecycleBin && !forcePermanent
+                container.fileSystemRepository.deleteItems(items, useBin, settings.value.rootExplorerEnabled).fold(
+                    { c -> clearSelection(paneId); refreshAllPanes(); showMessage(if (useBin) "Moved $c item(s) to Recycle Bin" else "Deleted $c item(s)") },
+                    { showMessage("Delete failed: ${it.message}") }
+                )
+            }
+        }
+    }
+    fun createArchiveFromSelection(paneId: PaneId, items: List<FileItem>, archiveName: String, format: ArchiveFormat, password: String?) {
+        val parent = paneMutable(paneId).value.activeTab.path
+        viewModelScope.launch {
+            val clean = if (archiveName.endsWith(".${format.extension}", true)) archiveName else "$archiveName.${format.extension}"
+            showMessage("Creating $clean...")
+            container.archiveManager.createArchive(items.map { File(it.path) }, File(parent, clean), format, password?.ifBlank { null })
+                .fold({ clearSelection(paneId); refreshAllPanes(); showMessage("Created ${it.name}") }, { showMessage(it.message ?: "Archive creation failed") })
+        }
+    }
+    fun extractArchive(paneId: PaneId, archivePath: String, extractToSubfolder: Boolean, password: String? = null, selectedInternalPaths: Set<String>? = null) {
+        val af = File(archivePath); val parent = af.parentFile ?: File(primaryRoot)
+        val dest = if (extractToSubfolder) File(parent, af.nameWithoutExtension) else parent
+        viewModelScope.launch {
+            showMessage("Extracting ${af.name}...")
+            container.archiveManager.extractArchive(af, dest, password?.ifBlank { null }, selectedInternalPaths).fold(
+                { refreshAllPanes(); showMessage("Extracted to ${dest.name}") },
+                { err ->
+                    val m = err.message ?: "Extraction failed"
+                    if (m.contains("password", true) || m.contains("encrypt", true)) _pendingArchivePassword.value = PendingArchivePrompt(archivePath, paneId, true, dest.absolutePath)
+                    showMessage(m)
+                }
+            )
+        }
+    }
+    fun submitArchivePassword(password: String) {
+        val p = _pendingArchivePassword.value ?: return; _pendingArchivePassword.value = null
+        if (p.isExtraction) extractArchive(p.paneId, p.archivePath, true, password) else openArchiveInPane(p.paneId, p.archivePath, "", password)
+    }
+    fun dismissArchivePasswordPrompt() { _pendingArchivePassword.value = null }
+    fun toggleBookmark(path: String, label: String = folderTitle(path)) {
+        viewModelScope.launch {
+            val cur = bookmarks.value; val exists = cur.any { it.path == path }
+            container.settingsRepository.saveBookmarks(if (exists) cur.filterNot { it.path == path } else cur + BookmarkItem(UUID.randomUUID().toString(), label, path))
+            showMessage(if (exists) "Removed from Favorites" else "Added $label to Favorites")
+        }
+    }
+    fun setTag(path: String, color: TagColor?) { viewModelScope.launch { container.settingsRepository.setFileTag(path, color); refreshAllPanes() } }
+    fun toggleHiddenFiles() { viewModelScope.launch { container.settingsRepository.updateSettings { it.copy(showHiddenFiles = !it.showHiddenFiles) }; refreshAllPanes() } }
+    fun updateSettings(transform: (AppSettings) -> AppSettings) { viewModelScope.launch { container.settingsRepository.updateSettings(transform) } }
+    fun loadRecents() { viewModelScope.launch { _recentItems.value = container.fileSystemRepository.getRecentFiles(80, fileTags.value) } }
+    fun showMessage(msg: String) { _snackbarMessage.value = msg }
+    fun consumeMessage() { _snackbarMessage.value = null }
+
+    private fun replaceActiveTab(paneId: PaneId, updatedTab: BrowserTab) {
+        paneMutable(paneId).update { s -> val next = s.tabs.toMutableList(); next[s.activeTabIndex] = updatedTab; s.copy(tabs = next, selectedPaths = emptySet()) }
+    }
+    private fun persistLastPath(paneId: PaneId, path: String) {
+        viewModelScope.launch { container.settingsRepository.updateSettings { s -> if (paneId == PaneId.LEFT) s.copy(lastLeftPanePath = path) else s.copy(lastRightPanePath = path) } }
+    }
+    private fun folderTitle(path: String): String = when {
+        path == primaryRoot -> "Internal"; path == "/" -> "Root"; path.startsWith("content://") -> "External"
+        else -> path.trimEnd('/').substringAfterLast('/').ifBlank { "Storage" }
+    }
+
+    class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = MainViewModel(container) as T
+    }
+}

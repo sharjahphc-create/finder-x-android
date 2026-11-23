@@ -1,0 +1,34 @@
+package com.finderx.app.di
+
+import android.content.Context
+import com.finderx.app.data.archive.ArchiveManager
+import com.finderx.app.data.local.FileSystemRepository
+import com.finderx.app.data.local.RecycleBinManager
+import com.finderx.app.data.local.RootShellHelper
+import com.finderx.app.data.local.SafFileHelper
+import com.finderx.app.data.local.StorageAnalyzer
+import com.finderx.app.data.network.FtpServerEngine
+import com.finderx.app.data.network.RemoteFileClient
+import com.finderx.app.data.network.WebFsServerEngine
+import com.finderx.app.data.preferences.SecureCredentialStore
+import com.finderx.app.data.preferences.SettingsRepository
+import com.finderx.app.data.tools.ApkManagerEngine
+import com.finderx.app.data.tools.FileToolsEngine
+import com.finderx.app.data.tools.SecureVaultEngine
+
+class AppContainer(val appContext: Context) {
+    val settingsRepository = SettingsRepository(appContext)
+    val secureCredentialStore = SecureCredentialStore(appContext)
+    val rootShellHelper = RootShellHelper()
+    val safFileHelper = SafFileHelper(appContext)
+    val recycleBinManager = RecycleBinManager(appContext)
+    val fileSystemRepository = FileSystemRepository(appContext, safFileHelper, rootShellHelper, recycleBinManager)
+    val storageAnalyzer = StorageAnalyzer(appContext)
+    val archiveManager = ArchiveManager()
+    val ftpServerEngine = FtpServerEngine()
+    val webFsServerEngine = WebFsServerEngine(appContext)
+    val remoteFileClient = RemoteFileClient()
+    val fileToolsEngine = FileToolsEngine(appContext)
+    val apkManagerEngine = ApkManagerEngine(appContext)
+    val secureVaultEngine = SecureVaultEngine(appContext, secureCredentialStore)
+}

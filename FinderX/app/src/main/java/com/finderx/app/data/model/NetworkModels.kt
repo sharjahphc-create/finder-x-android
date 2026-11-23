@@ -1,0 +1,31 @@
+package com.finderx.app.data.model
+
+enum class NetworkProtocol(val label: String, val defaultPort: Int) {
+    FTP("FTP", 21), FTPS("FTPS", 990), SFTP("SFTP", 22), SMB("SMB / CIFS", 445), WEBDAV("WebDAV", 8080)
+}
+
+data class SavedServer(
+    val id: String, val displayName: String, val protocol: NetworkProtocol, val host: String,
+    val port: Int, val username: String, val password: String, val basePath: String = "/",
+    val smbDomain: String = "", val useHttps: Boolean = false
+)
+
+data class FtpServerConfig(
+    val port: Int = 2121, val username: String = "finderx", val password: String = "finderx",
+    val allowAnonymous: Boolean = false, val readOnly: Boolean = false, val rootPath: String = ""
+)
+
+data class WebFsServerConfig(
+    val port: Int = 8080, val requireAuth: Boolean = false, val username: String = "finderx",
+    val password: String = "finderx", val readOnly: Boolean = false, val rootPath: String = ""
+)
+
+data class ServerLogEntry(
+    val timestamp: Long = System.currentTimeMillis(), val clientAddress: String,
+    val message: String, val isError: Boolean = false
+)
+
+data class ServerRuntimeState(
+    val isRunning: Boolean = false, val addressUrl: String = "", val webDavUrl: String = "",
+    val activeConnections: Int = 0, val logs: List<ServerLogEntry> = emptyList(), val errorMessage: String? = null
+)
