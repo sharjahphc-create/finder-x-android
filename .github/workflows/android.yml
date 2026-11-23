@@ -59,12 +59,50 @@ jobs:
             echo "Signing secrets not configured; falling back to debug signing for release APK."
           fi
 
-      - name: Assemble Debug and Release APKs
+      - name: Assemble Debug APK
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew assembleDebug --console=plain --stacktrace 2>&1 | tee /tmp/debug-build.log
+
+      - name: Assemble Release APK
+        shell: bash
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew assembleDebug assembleRelease --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew assembleRelease --console=plain --stacktrace 2>&1 | tee /tmp/release-build.log
+
+      - name: Publish Build Failure Summary
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo "## FinderX Android Build Failure Diagnostics"
+            for log in /tmp/debug-build.log /tmp/release-build.log; do
+              if [ -f "$log" ]; then
+                echo ""
+                echo "### Extracted Errors from $(basename "$log")"
+                echo '```text'
+                grep -E '^(e: |FAILURE:|\* What went wrong:|> Task .* FAILED|Caused by:|ERROR:|Missing class)' "$log" | head -n 80 || true
+                echo '```'
+                echo ""
+                echo "### Tail of $(basename "$log")"
+                echo '```text'
+                tail -n 60 "$log" || true
+                echo '```'
+              fi
+            done
+            if [ -f app/build/outputs/mapping/release/missing_rules.txt ]; then
+              echo ""
+              echo "### R8 Missing Rules (missing_rules.txt)"
+              echo '```text'
+              cat app/build/outputs/mapping/release/missing_rules.txt
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Prepare APK Artifacts
         run: |

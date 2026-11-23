@@ -523,7 +523,7 @@ private fun FileListRow(
     val dateFmt = remember { SimpleDateFormat("MMM d, yyyy HH:mm", Locale.getDefault()) }
 
     val dragModifier = if (!item.isRemote && !item.isArchiveEntry && !item.path.startsWith("content://")) {
-        Modifier.dragAndDropSource {
+        Modifier.dragAndDropSource(block = {
             detectDragGesturesAfterLongPress(
                 onDragStart = {
                     startTransfer(
@@ -534,7 +534,7 @@ private fun FileListRow(
                 },
                 onDrag = { _, _ -> }
             )
-        }
+        })
     } else Modifier
 
     Row(
@@ -626,7 +626,7 @@ private fun FileGridCell(
     var showMenu by remember { mutableStateOf(false) }
 
     val dragModifier = if (!item.isRemote && !item.isArchiveEntry && !item.path.startsWith("content://")) {
-        Modifier.dragAndDropSource {
+        Modifier.dragAndDropSource(block = {
             detectDragGesturesAfterLongPress(
                 onDragStart = {
                     startTransfer(
@@ -637,7 +637,7 @@ private fun FileGridCell(
                 },
                 onDrag = { _, _ -> }
             )
-        }
+        })
     } else Modifier
 
     Box(

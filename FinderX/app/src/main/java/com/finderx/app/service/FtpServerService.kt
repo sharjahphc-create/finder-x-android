@@ -62,11 +62,12 @@ class FtpServerService : Service() {
         ServiceCompat.startForeground(this, NOTIFICATION_ID, notif, fgType)
     }
 
+    @Suppress("DEPRECATION")
     private fun acquireLocks() {
         if (wakeLock == null) wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FinderX:FtpWakeLock").apply { setReferenceCounted(false); acquire(12 * 3600_000L) }
         if (wifiLock == null) {
-            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else @Suppress("DEPRECATION") WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
             wifiLock = (applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager).createWifiLock(mode, "FinderX:FtpWifiLock").apply { setReferenceCounted(false); acquire() }
         }
     }

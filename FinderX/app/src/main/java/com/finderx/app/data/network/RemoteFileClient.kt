@@ -27,7 +27,6 @@ import java.io.FileOutputStream
 import java.io.StringReader
 import java.net.URLDecoder
 import java.util.Locale
-import java.util.Vector
 import java.util.concurrent.TimeUnit
 
 class RemoteFileClient {
@@ -119,7 +118,7 @@ class RemoteFileClient {
 
     private fun listFtp(server: SavedServer, path: String): List<FileItem> = withFtp(server) { ftp ->
         val clean = path.ifBlank { "/" }
-        ftp.listFiles(clean).filter { it.name != "." && it.name != ".." }.map { f ->
+        (ftp.listFiles(clean) ?: emptyArray()).filterNotNull().filter { it.name != "." && it.name != ".." }.map { f ->
             FileItem(joinRemotePath(clean, f.name), f.name, f.isDirectory, f.size, f.timestamp?.timeInMillis ?: 0L,
                 extension = if (f.isDirectory) "" else f.name.substringAfterLast('.', "").lowercase(Locale.ROOT), isRemote = true, remoteServerId = server.id)
         }
@@ -132,10 +131,9 @@ class RemoteFileClient {
         return try { block(channel) } finally { runCatching { channel.disconnect() }; runCatching { session.disconnect() } }
     }
 
-    @Suppress("UNCHECKED_CAST")
     private fun listSftp(server: SavedServer, path: String): List<FileItem> = withSftp(server) { sftp ->
         val clean = path.ifBlank { "/" }
-        (sftp.ls(clean) as Vector<ChannelSftp.LsEntry>).filter { it.filename != "." && it.filename != ".." }.map { e ->
+        sftp.ls(clean).filterIsInstance<ChannelSftp.LsEntry>().filter { it.filename != "." && it.filename != ".." }.map { e ->
             val isDir = e.attrs.isDir
             FileItem(joinRemotePath(clean, e.filename), e.filename, isDir, e.attrs.size, e.attrs.mTime * 1000L,
                 extension = if (isDir) "" else e.filename.substringAfterLast('.', "").lowercase(Locale.ROOT), isRemote = true, remoteServerId = server.id)
@@ -150,7 +148,7 @@ class RemoteFileClient {
 
     private fun listSmb(server: SavedServer, path: String): List<FileItem> {
         val dir = smbFile(server, if (path.endsWith("/")) path else "$path/")
-        return dir.listFiles().map { child ->
+        return (dir.listFiles() ?: emptyArray()).map { child ->
             val isDir = child.isDirectory; val name = child.name.trimEnd('/')
             FileItem(joinRemotePath(path, name), name, isDir, if (isDir) 0L else child.length(), child.lastModified(),
                 extension = if (isDir) "" else name.substringAfterLast('.', "").lowercase(Locale.ROOT), isRemote = true, remoteServerId = server.id)

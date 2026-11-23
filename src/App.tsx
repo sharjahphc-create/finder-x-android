@@ -171,9 +171,11 @@ const WORKFLOW_STEPS = [
   { step: '03', name: 'Set up Gradle 8.7', detail: 'gradle/actions/setup-gradle@v5 (cached)' },
   { step: '04', name: 'Bootstrap Gradle wrapper jar', detail: 'Auto-generates gradle-wrapper.jar if absent + chmod +x gradlew' },
   { step: '05', name: 'Decode Release Keystore', detail: 'Uses KEYSTORE_BASE64 secrets or safely falls back to debug signing' },
-  { step: '06', name: 'Assemble Debug & Release APKs', detail: './gradlew assembleDebug assembleRelease --stacktrace' },
-  { step: '07', name: 'Upload APK Artifacts', detail: 'actions/upload-artifact@v6 • FinderX-debug.apk & FinderX-release.apk' },
-  { step: '08', name: 'Create GitHub Release on Tag', detail: 'Publishes release APKs automatically whenever you push tag v*' },
+  { step: '06', name: 'Assemble Debug APK', detail: './gradlew assembleDebug --console=plain --stacktrace' },
+  { step: '07', name: 'Assemble Release APK', detail: './gradlew assembleRelease --console=plain --stacktrace (R8 + ProGuard hardened)' },
+  { step: '08', name: 'Failure Diagnostics Summary', detail: 'if: failure() • Writes exact compiler & R8 missing_rules.txt to Job Summary' },
+  { step: '09', name: 'Upload APK Artifacts', detail: 'actions/upload-artifact@v6 • FinderX-debug.apk & FinderX-release.apk' },
+  { step: '10', name: 'Create GitHub Release on Tag', detail: 'Publishes release APKs automatically whenever you push tag v*' },
 ];
 
 const PUSH_COMMANDS = `unzip FinderX-GitHub-Project.zip -d FinderX
@@ -259,7 +261,7 @@ export default function App() {
               className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-[#007AFF] hover:bg-[#0066D6] text-white text-xs font-semibold shadow-sm transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Download GitHub ZIP (143 KB)</span>
+              <span>Download GitHub ZIP (144 KB)</span>
             </a>
           </div>
         </header>

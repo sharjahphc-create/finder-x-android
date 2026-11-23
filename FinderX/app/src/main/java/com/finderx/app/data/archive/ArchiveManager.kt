@@ -176,14 +176,19 @@ class ArchiveManager {
     }
 
     private fun listSevenZEntries(file: File, password: String?): List<ArchiveEntryItem> {
-        val builder = SevenZFile.Builder().setFile(file)
+        val builder = SevenZFile.builder().setFile(file)
         if (!password.isNullOrEmpty()) builder.setPassword(password.toCharArray())
         builder.get().use { sz ->
             val list = mutableListOf<ArchiveEntryItem>()
             var entry = sz.nextEntry
             while (entry != null) {
                 val norm = entry.name.replace('\\', '/')
-                list += ArchiveEntryItem(norm, norm.trimEnd('/').substringAfterLast('/'), entry.isDirectory, entry.size, if (entry.hasLastModifiedDate) entry.lastModifiedDate.time else file.lastModified(), false)
+                val modified = if (entry.getHasLastModifiedDate()) {
+                    entry.getLastModifiedDate()?.time ?: file.lastModified()
+                } else {
+                    file.lastModified()
+                }
+                list += ArchiveEntryItem(norm, norm.trimEnd('/').substringAfterLast('/'), entry.isDirectory, entry.size, modified, false)
                 entry = sz.nextEntry
             }
             return list
@@ -231,7 +236,7 @@ class ArchiveManager {
     }
 
     private fun extractSevenZ(file: File, dest: File, password: String?, selected: Set<String>?, onProgress: (ArchiveProgress) -> Unit, isCancelled: () -> Boolean) {
-        val builder = SevenZFile.Builder().setFile(file)
+        val builder = SevenZFile.builder().setFile(file)
         if (!password.isNullOrEmpty()) builder.setPassword(password.toCharArray())
         builder.get().use { sz ->
             val total = sz.entries.count(); var idx = 0; val buf = ByteArray(64 * 1024); var entry = sz.nextEntry

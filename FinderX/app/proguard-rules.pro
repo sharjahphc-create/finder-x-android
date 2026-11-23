@@ -55,24 +55,36 @@
 -dontwarn androidx.media3.**
 -keep class com.google.zxing.** { *; }
 
-# Optional desktop/JVM-only classes referenced by jsch, jcifs-ng, commons-compress, okhttp, junrar
--dontwarn javax.security.auth.**
+# Optional desktop/JVM-only classes referenced by jsch, jcifs-ng, commons-compress, okhttp, junrar, tink
+-dontwarn javax.security.**
+-dontwarn javax.xml.**
+-dontwarn org.w3c.**
+-dontwarn org.xml.**
 -dontwarn java.lang.management.**
--dontwarn com.sun.jna.**
+-dontwarn java.lang.invoke.**
+-dontwarn java.net.http.**
+-dontwarn com.sun.**
+-dontwarn sun.**
+-dontwarn jdk.**
 -dontwarn org.newsclub.**
 -dontwarn com.jcraft.jzlib.**
 -dontwarn java.beans.**
--dontwarn javax.xml.bind.**
 -dontwarn java.awt.**
 -dontwarn javax.swing.**
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
--dontwarn sun.misc.**
 -dontwarn java.rmi.**
--dontwarn org.apache.commons.codec.**
--dontwarn org.apache.commons.io.**
+-dontwarn org.apache.commons.**
+-dontwarn org.apache.log4j.**
+-dontwarn org.apache.harmony.**
+-dontwarn ch.qos.logback.**
+-dontwarn com.google.errorprone.**
+-dontwarn org.checkerframework.**
+-dontwarn org.jetbrains.annotations.**
 -dontwarn org.osgi.**
 -dontwarn org.codehaus.**
 -dontwarn javax.annotation.**
 -dontwarn javax.crypto.**
 -dontwarn java.nio.file.**
+-dontwarn kotlin.jvm.**
+-dontwarn module-info

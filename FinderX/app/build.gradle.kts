@@ -84,21 +84,23 @@ android {
                 "/META-INF/{AL2.0,LGPL2.1}",
                 "META-INF/AL2.0",
                 "META-INF/LGPL2.1",
-                "META-INF/DEPENDENCIES",
-                "META-INF/LICENSE",
-                "META-INF/LICENSE.txt",
-                "META-INF/LICENSE.md",
-                "META-INF/NOTICE",
-                "META-INF/NOTICE.txt",
-                "META-INF/NOTICE.md",
+                "META-INF/DEPENDENCIES*",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
                 "META-INF/INDEX.LIST",
+                "META-INF/maven/**",
+                "META-INF/proguard/**",
+                "META-INF/native-image/**",
+                "META-INF/com.android.tools/**",
+                "META-INF/io.netty.versions.properties",
                 "META-INF/*.SF",
                 "META-INF/*.DSA",
                 "META-INF/*.RSA",
                 "META-INF/*.kotlin_module"
             )
             pickFirsts += setOf(
-                "META-INF/versions/**"
+                "META-INF/versions/**",
+                "META-INF/services/**"
             )
         }
     }
