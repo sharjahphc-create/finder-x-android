@@ -170,7 +170,7 @@ class ArchiveManager {
         archive.use { rar ->
             return rar.fileHeaders.map { h ->
                 val norm = h.fileName.replace('\\', '/')
-                ArchiveEntryItem(norm, norm.trimEnd('/').substringAfterLast('/'), h.isDirectory, h.fullUnpackSize, h.mTime?.time ?: file.lastModified(), h.isEncrypted)
+                ArchiveEntryItem(norm, norm.trimEnd('/').substringAfterLast('/'), h.isDirectory, h.fullUnpackSize, h.getMTime()?.time ?: file.lastModified(), h.isEncrypted)
             }
         }
     }

@@ -7,7 +7,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 val FinderSans = FontFamily.SansSerif
-val FinderMono = FontFamily.Monospace
+val FinderMono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 18.sp)
 
 val FinderTypography = Typography(
     headlineSmall = TextStyle(fontFamily = FinderSans, fontWeight = FontWeight.SemiBold, fontSize = 20.sp, lineHeight = 26.sp, letterSpacing = (-0.3).sp),

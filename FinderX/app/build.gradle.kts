@@ -82,15 +82,23 @@ android {
         resources {
             excludes += setOf(
                 "/META-INF/{AL2.0,LGPL2.1}",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
                 "META-INF/DEPENDENCIES",
                 "META-INF/LICENSE",
                 "META-INF/LICENSE.txt",
+                "META-INF/LICENSE.md",
                 "META-INF/NOTICE",
                 "META-INF/NOTICE.txt",
+                "META-INF/NOTICE.md",
                 "META-INF/INDEX.LIST",
                 "META-INF/*.SF",
                 "META-INF/*.DSA",
-                "META-INF/*.RSA"
+                "META-INF/*.RSA",
+                "META-INF/*.kotlin_module"
+            )
+            pickFirsts += setOf(
+                "META-INF/versions/**"
             )
         }
     }

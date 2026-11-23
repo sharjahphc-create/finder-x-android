@@ -54,3 +54,25 @@
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
 -keep class com.google.zxing.** { *; }
+
+# Optional desktop/JVM-only classes referenced by jsch, jcifs-ng, commons-compress, okhttp, junrar
+-dontwarn javax.security.auth.**
+-dontwarn java.lang.management.**
+-dontwarn com.sun.jna.**
+-dontwarn org.newsclub.**
+-dontwarn com.jcraft.jzlib.**
+-dontwarn java.beans.**
+-dontwarn javax.xml.bind.**
+-dontwarn java.awt.**
+-dontwarn javax.swing.**
+-dontwarn org.conscrypt.**
+-dontwarn org.openjsse.**
+-dontwarn sun.misc.**
+-dontwarn java.rmi.**
+-dontwarn org.apache.commons.codec.**
+-dontwarn org.apache.commons.io.**
+-dontwarn org.osgi.**
+-dontwarn org.codehaus.**
+-dontwarn javax.annotation.**
+-dontwarn javax.crypto.**
+-dontwarn java.nio.file.**

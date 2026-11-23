@@ -166,13 +166,13 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
 ];
 
 const WORKFLOW_STEPS = [
-  { step: '01', name: 'Checkout repository', detail: 'actions/checkout@v4' },
-  { step: '02', name: 'Set up JDK 17 (Temurin)', detail: 'actions/setup-java@v4 • java-version: 17' },
-  { step: '03', name: 'Set up Gradle 8.7', detail: 'gradle/actions/setup-gradle@v4 (cached)' },
+  { step: '01', name: 'Checkout repository', detail: 'actions/checkout@v5 (Node 24)' },
+  { step: '02', name: 'Set up JDK 17 (Temurin)', detail: 'actions/setup-java@v5 • java-version: 17' },
+  { step: '03', name: 'Set up Gradle 8.7', detail: 'gradle/actions/setup-gradle@v5 (cached)' },
   { step: '04', name: 'Bootstrap Gradle wrapper jar', detail: 'Auto-generates gradle-wrapper.jar if absent + chmod +x gradlew' },
   { step: '05', name: 'Decode Release Keystore', detail: 'Uses KEYSTORE_BASE64 secrets or safely falls back to debug signing' },
   { step: '06', name: 'Assemble Debug & Release APKs', detail: './gradlew assembleDebug assembleRelease --stacktrace' },
-  { step: '07', name: 'Upload APK Artifacts', detail: 'Uploads FinderX-debug.apk & FinderX-release.apk as FinderX-APKs' },
+  { step: '07', name: 'Upload APK Artifacts', detail: 'actions/upload-artifact@v6 • FinderX-debug.apk & FinderX-release.apk' },
   { step: '08', name: 'Create GitHub Release on Tag', detail: 'Publishes release APKs automatically whenever you push tag v*' },
 ];
 

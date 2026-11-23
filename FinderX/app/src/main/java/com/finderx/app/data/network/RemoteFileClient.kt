@@ -35,6 +35,9 @@ class RemoteFileClient {
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).writeTimeout(30, TimeUnit.SECONDS).build()
 
+    suspend fun testConnection(server: SavedServer): Result<Unit> =
+        listDirectory(server, server.basePath.ifBlank { "/" }).map { Unit }
+
     suspend fun listDirectory(server: SavedServer, remotePath: String): Result<List<FileItem>> = withContext(Dispatchers.IO) {
         runCatching {
             when (server.protocol) {
@@ -149,7 +152,7 @@ class RemoteFileClient {
         val dir = smbFile(server, if (path.endsWith("/")) path else "$path/")
         return dir.listFiles().map { child ->
             val isDir = child.isDirectory; val name = child.name.trimEnd('/')
-            FileItem(joinRemotePath(path, name), name, isDir, if (isDir) 0L else child.length(), child.lastModified,
+            FileItem(joinRemotePath(path, name), name, isDir, if (isDir) 0L else child.length(), child.lastModified(),
                 extension = if (isDir) "" else name.substringAfterLast('.', "").lowercase(Locale.ROOT), isRemote = true, remoteServerId = server.id)
         }
     }
