@@ -75,6 +75,7 @@ class RemoteFileClient {
                     if (!res.isSuccessful) error("WebDAV upload failed (${res.code})")
                 }
             }
+            Unit
         }
     }
 
@@ -89,6 +90,7 @@ class RemoteFileClient {
                     if (!res.isSuccessful) error("WebDAV MKCOL failed (${res.code})")
                 }
             }
+            Unit
         }
     }
 
@@ -102,6 +104,7 @@ class RemoteFileClient {
                     if (!res.isSuccessful) error("WebDAV DELETE failed (${res.code})")
                 }
             }
+            Unit
         }
     }
 
