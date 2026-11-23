@@ -207,6 +207,7 @@ fun MainFinderScreen(
                         hasClipboard = clipboard != null,
                         sortField = activePane.sortField,
                         sortOrder = activePane.sortOrder,
+                        folderIconScale = settings.folderIconScale,
                         onToggleSidebar = { scope.launch { drawerState.open() } },
                         onBack = { viewModel.goBack(activePaneId) },
                         onForward = { viewModel.goForward(activePaneId) },
@@ -217,6 +218,7 @@ fun MainFinderScreen(
                         onPaste = { viewModel.pasteIntoPane(activePaneId) },
                         onToggleHidden = { viewModel.toggleHiddenFiles() },
                         onSortChange = { field, order -> viewModel.setSort(activePaneId, field, order) },
+                        onFolderIconScaleChange = { viewModel.setFolderIconScale(it) },
                         onBookmarkCurrent = { viewModel.toggleBookmark(activePane.activeTab.path, activePane.activeTab.title) },
                         onRefresh = { viewModel.refreshAllPanes() }
                     )
@@ -260,6 +262,7 @@ fun MainFinderScreen(
                                         isActive = activePaneId == pane.paneId,
                                         dualPaneEnabled = dualPaneEnabled,
                                         showHiddenFiles = settings.showHiddenFiles,
+                                        folderIconScale = settings.folderIconScale,
                                         onActivate = { viewModel.setActivePane(pane.paneId) },
                                         onSelectTab = { viewModel.selectTab(pane.paneId, it) },
                                         onAddTab = { viewModel.addTab(pane.paneId) },
@@ -286,6 +289,7 @@ fun MainFinderScreen(
                                         onCompressSelected = { compressTarget = pane.paneId to it },
                                         onExtractArchive = { item, toSub -> viewModel.extractArchive(pane.paneId, item.path, toSub) },
                                         onShareItems = onShareFiles,
+                                        onWifiShareItems = { viewModel.startWifiShareWithItems(it) },
                                         onOpenWith = onOpenWith,
                                         onOpenAs = { item, vType -> viewModel.openViewer(item, vType) },
                                         onCreateShortcut = onCreateShortcut,
@@ -353,6 +357,14 @@ fun MainFinderScreen(
                                 recycleBinManager = viewModel.container.recycleBinManager,
                                 retentionDays = settings.recycleBinRetentionDays,
                                 onMessage = { viewModel.showMessage(it); viewModel.refreshAllPanes() }
+                            )
+                            AppSection.WIFI_SHARE -> WifiShareScreen(
+                                engine = viewModel.container.wifiShareEngine,
+                                toolsEngine = viewModel.container.fileToolsEngine,
+                                currentFolderPath = activePane.activeTab.path,
+                                onOpenFolder = { viewModel.navigateActivePane(it) },
+                                onOpenFile = { viewModel.openFileFromPath(it) },
+                                onMessage = { viewModel.showMessage(it) }
                             )
                             AppSection.FTP_SERVER -> FtpServerScreen(
                                 ftpEngine = viewModel.container.ftpServerEngine,

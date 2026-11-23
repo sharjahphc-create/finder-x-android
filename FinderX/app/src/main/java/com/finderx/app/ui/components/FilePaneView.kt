@@ -57,6 +57,7 @@ import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shortcut
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material.icons.outlined.WifiTethering
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -111,6 +112,7 @@ fun FilePaneView(
     isActive: Boolean,
     dualPaneEnabled: Boolean,
     showHiddenFiles: Boolean,
+    folderIconScale: Float = 1.0f,
     onActivate: () -> Unit,
     onSelectTab: (Int) -> Unit,
     onAddTab: () -> Unit,
@@ -131,6 +133,7 @@ fun FilePaneView(
     onCompressSelected: (List<FileItem>) -> Unit,
     onExtractArchive: (FileItem, Boolean) -> Unit,
     onShareItems: (List<FileItem>) -> Unit,
+    onWifiShareItems: (List<FileItem>) -> Unit = {},
     onOpenWith: (FileItem) -> Unit,
     onOpenAs: (FileItem, ViewerType) -> Unit,
     onCreateShortcut: (FileItem) -> Unit,
@@ -316,6 +319,7 @@ fun FilePaneView(
                     } else if (selectedItems.size > 1) {
                         IconButton(onClick = { onBatchRename(selectedItems) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.DriveFileRenameOutline, "Batch rename", modifier = Modifier.size(18.dp)) }
                     }
+                    IconButton(onClick = { onWifiShareItems(selectedItems) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.WifiTethering, "Wi-Fi Share", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) }
                     IconButton(onClick = { onShareItems(selectedItems) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.Share, "Share", modifier = Modifier.size(18.dp)) }
                     IconButton(onClick = onDeleteSelected, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.DeleteOutline, "Delete", tint = Color(0xFFFF3B30), modifier = Modifier.size(18.dp)) }
                     IconButton(onClick = onClearSelection, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.Close, "Cancel selection", modifier = Modifier.size(18.dp)) }
@@ -348,12 +352,15 @@ fun FilePaneView(
                             listDirectory = onListDirectorySync,
                             onOpenFile = { onActivate(); onItemClick(it) },
                             onQuickLook = onQuickLook,
-                            onNavigateToFolder = { onActivate(); onNavigatePath(it) }
+                            onNavigateToFolder = { onActivate(); onNavigatePath(it) },
+                            folderIconScale = folderIconScale
                         )
                     }
                     pane.viewMode == ViewMode.ICONS -> {
+                        val gridMinSize = (104f * folderIconScale).toInt().coerceIn(74, 196).dp
+                        val gridIconDp = (52f * folderIconScale).toInt().coerceIn(34, 108)
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 104.dp),
+                            columns = GridCells.Adaptive(minSize = gridMinSize),
                             contentPadding = PaddingValues(10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -364,6 +371,7 @@ fun FilePaneView(
                                 FileGridCell(
                                     item = item,
                                     selected = selected,
+                                    iconSizeDp = gridIconDp,
                                     dragPaths = if (selected) pane.selectedPaths.toList() else listOf(item.path),
                                     onClick = { onActivate(); onItemClick(item) },
                                     onLongClick = {
@@ -378,6 +386,7 @@ fun FilePaneView(
                                     onCompress = { onCompressSelected(listOf(item)) },
                                     onExtract = { sub -> onExtractArchive(item, sub) },
                                     onShare = { onShareItems(listOf(item)) },
+                                    onWifiShare = { onWifiShareItems(listOf(item)) },
                                     onOpenWith = { onOpenWith(item) },
                                     onOpenAs = { t -> onOpenAs(item, t) },
                                     onCreateShortcut = { onCreateShortcut(item) },
@@ -387,12 +396,16 @@ fun FilePaneView(
                         }
                     }
                     else -> {
+                        val listIconDp = (36f * folderIconScale).toInt().coerceIn(24, 68)
+                        val rowVertPadDp = (8f * folderIconScale).toInt().coerceIn(5, 14)
                         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
                             items(pane.displayedItems, key = { it.path }) { item ->
                                 val selected = item.path in pane.selectedPaths
                                 FileListRow(
                                     item = item,
                                     selected = selected,
+                                    iconSizeDp = listIconDp,
+                                    verticalPaddingDp = rowVertPadDp,
                                     dragPaths = if (selected) pane.selectedPaths.toList() else listOf(item.path),
                                     onClick = { onActivate(); onItemClick(item) },
                                     onLongClick = {
@@ -407,6 +420,7 @@ fun FilePaneView(
                                     onCompress = { onCompressSelected(listOf(item)) },
                                     onExtract = { sub -> onExtractArchive(item, sub) },
                                     onShare = { onShareItems(listOf(item)) },
+                                    onWifiShare = { onWifiShareItems(listOf(item)) },
                                     onOpenWith = { onOpenWith(item) },
                                     onOpenAs = { t -> onOpenAs(item, t) },
                                     onCreateShortcut = { onCreateShortcut(item) },
@@ -415,7 +429,7 @@ fun FilePaneView(
                                 HorizontalDivider(
                                     thickness = 0.5.dp,
                                     color = finderColors.hairline.copy(alpha = 0.6f),
-                                    modifier = Modifier.padding(start = 58.dp)
+                                    modifier = Modifier.padding(start = (listIconDp + 22).dp)
                                 )
                             }
                         }
@@ -504,6 +518,8 @@ private fun BreadcrumbBar(
 private fun FileListRow(
     item: FileItem,
     selected: Boolean,
+    iconSizeDp: Int,
+    verticalPaddingDp: Int,
     dragPaths: List<String>,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -514,6 +530,7 @@ private fun FileListRow(
     onCompress: () -> Unit,
     onExtract: (Boolean) -> Unit,
     onShare: () -> Unit,
+    onWifiShare: () -> Unit,
     onOpenWith: () -> Unit,
     onOpenAs: (ViewerType) -> Unit,
     onCreateShortcut: () -> Unit,
@@ -549,11 +566,11 @@ private fun FileListRow(
             .then(dragModifier)
             .background(if (selected) finderColors.selectionTint else Color.Transparent)
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = verticalPaddingDp.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        FileThumbnailOrIcon(item = item, sizeDp = 36)
+        FileThumbnailOrIcon(item = item, sizeDp = iconSizeDp)
 
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -598,6 +615,7 @@ private fun FileListRow(
                     onCompress = onCompress,
                     onExtract = onExtract,
                     onShare = onShare,
+                    onWifiShare = onWifiShare,
                     onOpenWith = onOpenWith,
                     onOpenAs = onOpenAs,
                     onCreateShortcut = onCreateShortcut,
@@ -613,6 +631,7 @@ private fun FileListRow(
 private fun FileGridCell(
     item: FileItem,
     selected: Boolean,
+    iconSizeDp: Int,
     dragPaths: List<String>,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
@@ -623,6 +642,7 @@ private fun FileGridCell(
     onCompress: () -> Unit,
     onExtract: (Boolean) -> Unit,
     onShare: () -> Unit,
+    onWifiShare: () -> Unit,
     onOpenWith: () -> Unit,
     onOpenAs: (ViewerType) -> Unit,
     onCreateShortcut: () -> Unit,
@@ -663,7 +683,7 @@ private fun FileGridCell(
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 Box(modifier = Modifier.align(Alignment.Center)) {
-                    FileThumbnailOrIcon(item = item, sizeDp = 52)
+                    FileThumbnailOrIcon(item = item, sizeDp = iconSizeDp)
                 }
                 IconButton(onClick = { showMenu = true }, modifier = Modifier.align(Alignment.TopEnd).size(22.dp)) {
                     Icon(Icons.Outlined.MoreHoriz, "Actions", tint = finderColors.secondaryText, modifier = Modifier.size(16.dp))
@@ -679,6 +699,7 @@ private fun FileGridCell(
                     onCompress = onCompress,
                     onExtract = onExtract,
                     onShare = onShare,
+                    onWifiShare = onWifiShare,
                     onOpenWith = onOpenWith,
                     onOpenAs = onOpenAs,
                     onCreateShortcut = onCreateShortcut,
@@ -727,6 +748,7 @@ private fun ItemContextMenu(
     onCompress: () -> Unit,
     onExtract: (Boolean) -> Unit,
     onShare: () -> Unit,
+    onWifiShare: () -> Unit,
     onOpenWith: () -> Unit,
     onOpenAs: (ViewerType) -> Unit,
     onCreateShortcut: () -> Unit,
@@ -749,6 +771,7 @@ private fun ItemContextMenu(
         DropdownMenuItem(text = { Text("Compress...") }, leadingIcon = { Icon(Icons.Outlined.Archive, null) }, onClick = { onDismiss(); onCompress() })
         DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) }, onClick = { onDismiss(); onRename() })
         DropdownMenuItem(text = { Text("Get Info / Checksums") }, leadingIcon = { Icon(Icons.Outlined.Info, null) }, onClick = { onDismiss(); onProperties() })
+        DropdownMenuItem(text = { Text("Send via Wi-Fi Share") }, leadingIcon = { Icon(Icons.Outlined.WifiTethering, null) }, onClick = { onDismiss(); onWifiShare() })
         DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = { onDismiss(); onShare() })
         DropdownMenuItem(text = { Text("Create Home Shortcut") }, leadingIcon = { Icon(Icons.Outlined.Shortcut, null) }, onClick = { onDismiss(); onCreateShortcut() })
         DropdownMenuItem(

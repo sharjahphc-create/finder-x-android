@@ -257,7 +257,14 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
 
     fun openFileFromPath(path: String) {
         if (container.shizukuFileHelper.isRestrictedAndroidPath(path)) {
-            val stub = FileItem(path = path, name = path.substringAfterLast('/'), isDirectory = false, mimeType = container.fileSystemRepository.guessMimeType(path))
+            val stub = FileItem(
+                path = path,
+                name = path.substringAfterLast('/'),
+                isDirectory = false,
+                size = 0L,
+                lastModified = 0L,
+                mimeType = container.fileSystemRepository.guessMimeType(path)
+            )
             viewModelScope.launch {
                 container.fileSystemRepository.resolveReadableLocalFile(stub, settings.value.shizukuEnabled).fold(
                     onSuccess = { staged -> openViewer(container.fileSystemRepository.toFileItem(staged, fileTags.value[path]).copy(name = stub.name)) },
@@ -395,6 +402,26 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     }
     fun setTag(path: String, color: TagColor?) { viewModelScope.launch { container.settingsRepository.setFileTag(path, color); refreshAllPanes() } }
     fun toggleHiddenFiles() { viewModelScope.launch { container.settingsRepository.updateSettings { it.copy(showHiddenFiles = !it.showHiddenFiles) }; refreshAllPanes() } }
+    fun setFolderIconScale(scale: Float) {
+        val clamped = scale.coerceIn(0.65f, 1.85f)
+        viewModelScope.launch {
+            container.settingsRepository.updateSettings { it.copy(folderIconScale = clamped) }
+        }
+    }
+    fun startWifiShareWithItems(items: List<FileItem>) {
+        if (items.isEmpty()) {
+            _currentSection.value = AppSection.WIFI_SHARE
+            return
+        }
+        container.wifiShareEngine.enqueueFileItems(items, replaceExisting = true)
+        container.wifiShareEngine.startSending().fold(
+            onSuccess = { url -> showMessage("Wi-Fi Share ready at $url") },
+            onFailure = { showMessage(it.message ?: "Unable to start Wi-Fi Share") }
+        )
+        clearSelection(PaneId.LEFT)
+        clearSelection(PaneId.RIGHT)
+        _currentSection.value = AppSection.WIFI_SHARE
+    }
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         viewModelScope.launch {
             container.settingsRepository.updateSettings(transform)

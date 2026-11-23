@@ -55,7 +55,8 @@ fun MillerColumnsView(
     listDirectory: suspend (String) -> List<FileItem>,
     onOpenFile: (FileItem) -> Unit,
     onQuickLook: (FileItem) -> Unit,
-    onNavigateToFolder: (String) -> Unit
+    onNavigateToFolder: (String) -> Unit,
+    folderIconScale: Float = 1.0f
 ) {
     val finderColors = LocalFinderColors.current
     var columns by remember(rootPath) { mutableStateOf<List<MillerColumnData>>(emptyList()) }
@@ -83,10 +84,12 @@ fun MillerColumnsView(
             .fillMaxSize()
             .horizontalScroll(rememberScrollState())
     ) {
+        val colWidthDp = (220f * folderIconScale.coerceIn(0.8f, 1.35f)).toInt().dp
+        val rowIconDp = (22f * folderIconScale.coerceIn(0.65f, 1.85f)).toInt().coerceIn(16, 44).dp
         columns.forEachIndexed { colIndex, column ->
             LazyColumn(
                 modifier = Modifier
-                    .width(220.dp)
+                    .width(colWidthDp)
                     .fillMaxHeight()
                     .padding(vertical = 6.dp, horizontal = 4.dp)
             ) {
@@ -111,7 +114,7 @@ fun MillerColumnsView(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FinderItemIcon(item = item, size = 22.dp)
+                        FinderItemIcon(item = item, size = rowIconDp)
                         Text(
                             text = item.name,
                             style = MaterialTheme.typography.bodySmall,

@@ -100,14 +100,15 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
   },
   {
     id: 'engines-services',
-    title: 'Archives, Network Servers, Tools & Services',
-    badge: '11 files',
+    title: 'Archives, Wi-Fi Share, Network Servers, Tools & Services',
+    badge: '12 files',
     icon: <Server className="w-4 h-4 text-[#FF9500]" />,
     files: [
       'app/src/main/java/com/finderx/app/data/archive/ArchiveManager.kt',
       'app/src/main/java/com/finderx/app/data/network/FtpServerEngine.kt',
       'app/src/main/java/com/finderx/app/data/network/RemoteFileClient.kt',
       'app/src/main/java/com/finderx/app/data/network/WebFsServerEngine.kt',
+      'app/src/main/java/com/finderx/app/data/network/WifiShareEngine.kt',
       'app/src/main/java/com/finderx/app/data/tools/ApkManagerEngine.kt',
       'app/src/main/java/com/finderx/app/data/tools/FileToolsEngine.kt',
       'app/src/main/java/com/finderx/app/data/tools/SecureVaultEngine.kt',
@@ -143,7 +144,7 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
   {
     id: 'viewers-screens',
     title: 'Built-in Viewers, Editors & Feature Screens',
-    badge: '18 files',
+    badge: '19 files',
     icon: <FileCode2 className="w-4 h-4 text-[#FF2D55]" />,
     files: [
       'app/src/main/java/com/finderx/app/ui/viewers/CodeTextEditorScreen.kt',
@@ -164,6 +165,7 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
       'app/src/main/java/com/finderx/app/ui/screens/StorageAnalyzerScreen.kt',
       'app/src/main/java/com/finderx/app/ui/screens/ToolsHubScreen.kt',
       'app/src/main/java/com/finderx/app/ui/screens/WebFsServerScreen.kt',
+      'app/src/main/java/com/finderx/app/ui/screens/WifiShareScreen.kt',
     ],
   },
 ];
@@ -264,7 +266,7 @@ export default function App() {
               className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-[#007AFF] hover:bg-[#0066D6] text-white text-xs font-semibold shadow-sm transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Download GitHub ZIP (152 KB)</span>
+              <span>Download GitHub ZIP (169 KB)</span>
             </a>
           </div>
         </header>

@@ -11,6 +11,7 @@ import com.finderx.app.data.local.StorageAnalyzer
 import com.finderx.app.data.network.FtpServerEngine
 import com.finderx.app.data.network.RemoteFileClient
 import com.finderx.app.data.network.WebFsServerEngine
+import com.finderx.app.data.network.WifiShareEngine
 import com.finderx.app.data.preferences.SecureCredentialStore
 import com.finderx.app.data.preferences.SettingsRepository
 import com.finderx.app.data.tools.ApkManagerEngine
@@ -29,6 +30,7 @@ class AppContainer(val appContext: Context) {
     val archiveManager = ArchiveManager()
     val ftpServerEngine = FtpServerEngine()
     val webFsServerEngine = WebFsServerEngine(appContext)
+    val wifiShareEngine = WifiShareEngine(appContext)
     val remoteFileClient = RemoteFileClient()
     val fileToolsEngine = FileToolsEngine(appContext)
     val apkManagerEngine = ApkManagerEngine(appContext)

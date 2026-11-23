@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Lan
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.NearMe
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.SdStorage
 import androidx.compose.material.icons.outlined.Settings
@@ -97,6 +98,7 @@ fun FinderSidebar(
 
         Spacer(Modifier.height(12.dp))
         SidebarHeader("NETWORK")
+        SidebarItem("Wi-Fi Share", Icons.Outlined.NearMe, currentSection == AppSection.WIFI_SHARE, { onSelectSection(AppSection.WIFI_SHARE) }, "Send & Receive (LAN)")
         SidebarItem("FTP Server", Icons.Outlined.WifiTethering, currentSection == AppSection.FTP_SERVER, { onSelectSection(AppSection.FTP_SERVER) })
         SidebarItem("WebFS & WebDAV", Icons.Outlined.CloudQueue, currentSection == AppSection.WEBFS_SERVER, { onSelectSection(AppSection.WEBFS_SERVER) })
         SidebarItem("Network Connections", Icons.Outlined.Lan, currentSection == AppSection.NETWORK, { onSelectSection(AppSection.NETWORK) })

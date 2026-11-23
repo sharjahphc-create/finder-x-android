@@ -12,6 +12,7 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accentColorHex: Long = AccentPreset.MAC_BLUE.hex,
     val defaultViewMode: ViewMode = ViewMode.LIST,
+    val folderIconScale: Float = 1.0f,
     val dualPaneDefault: Boolean = false,
     val defaultSortField: SortField = SortField.NAME,
     val defaultSortOrder: SortOrder = SortOrder.ASCENDING,

@@ -16,11 +16,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -113,6 +117,38 @@ fun SettingsScreen(
                         )
                     }
                 }
+                HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("Folder & Icon Size (${(settings.folderIconScale * 100).toInt()}%)", style = MaterialTheme.typography.labelLarge)
+                        Text("Resize folders and thumbnails in Grid, List & Columns", style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText)
+                    }
+                    Icon(
+                        imageVector = Icons.Outlined.Folder,
+                        contentDescription = "Folder size preview",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size((32f * settings.folderIconScale).toInt().coerceIn(22, 56).dp)
+                    )
+                }
+                Slider(
+                    value = settings.folderIconScale,
+                    onValueChange = { v -> onUpdateSettings { it.copy(folderIconScale = v.coerceIn(0.65f, 1.85f)) } },
+                    valueRange = 0.65f..1.85f
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Small" to 0.75f, "Normal" to 1.0f, "Large" to 1.35f, "XL" to 1.7f).forEach { (label, preset) ->
+                        FilterChip(
+                            selected = kotlin.math.abs(settings.folderIconScale - preset) < 0.08f,
+                            onClick = { onUpdateSettings { it.copy(folderIconScale = preset) } },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
                 SettingsToggle("Start in Dual-Pane Mode", settings.dualPaneDefault) { v -> onUpdateSettings { it.copy(dualPaneDefault = v) } }
                 SettingsToggle("Show Hidden Files (dotfiles)", settings.showHiddenFiles) { v -> onUpdateSettings { it.copy(showHiddenFiles = v) } }
                 SettingsToggle("Confirm Before Delete", settings.confirmBeforeDelete) { v -> onUpdateSettings { it.copy(confirmBeforeDelete = v) } }

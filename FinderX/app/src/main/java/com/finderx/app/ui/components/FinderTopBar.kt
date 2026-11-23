@@ -29,10 +29,12 @@ import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -55,10 +57,11 @@ import com.finderx.app.ui.theme.LocalFinderColors
 fun FinderTopBar(
     title: String, showMenuButton: Boolean, canGoBack: Boolean, canGoForward: Boolean,
     viewMode: ViewMode, dualPaneEnabled: Boolean, showHiddenFiles: Boolean, hasClipboard: Boolean,
-    sortField: SortField, sortOrder: SortOrder, onToggleSidebar: () -> Unit,
+    sortField: SortField, sortOrder: SortOrder, folderIconScale: Float = 1.0f, onToggleSidebar: () -> Unit,
     onBack: () -> Unit, onForward: () -> Unit, onViewModeChange: (ViewMode) -> Unit,
     onToggleDualPane: () -> Unit, onOpenSearch: () -> Unit, onCreateNew: () -> Unit,
     onPaste: () -> Unit, onToggleHidden: () -> Unit, onSortChange: (SortField, SortOrder) -> Unit,
+    onFolderIconScaleChange: (Float) -> Unit = {},
     onBookmarkCurrent: () -> Unit, onRefresh: () -> Unit
 ) {
     val finderColors = LocalFinderColors.current
@@ -91,6 +94,29 @@ fun FinderTopBar(
                 DropdownMenuItem(text = { Text(if (showHiddenFiles) "Hide Hidden Files" else "Show Hidden Files") }, leadingIcon = { Icon(if (showHiddenFiles) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, null) }, onClick = { showOverflow = false; onToggleHidden() })
                 DropdownMenuItem(text = { Text("Bookmark This Folder") }, onClick = { showOverflow = false; onBookmarkCurrent() })
                 DropdownMenuItem(text = { Text("Refresh") }, onClick = { showOverflow = false; onRefresh() })
+                HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
+                Text(
+                    text = "Folder Size (${(folderIconScale * 100).toInt()}%)",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = finderColors.secondaryText,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    listOf("S" to 0.75f, "M" to 1.0f, "L" to 1.35f, "XL" to 1.7f).forEach { (label, preset) ->
+                        val active = kotlin.math.abs(folderIconScale - preset) < 0.1f
+                        TextButton(onClick = { onFolderIconScaleChange(preset) }) {
+                            Text(
+                                label,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
                 SortField.entries.forEach { field ->
                     val active = field == sortField
                     val arrow = if (active) (if (sortOrder == SortOrder.ASCENDING) " ↑" else " ↓") else ""

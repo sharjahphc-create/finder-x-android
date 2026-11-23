@@ -6,6 +6,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -33,6 +34,7 @@ class SettingsRepository(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val ACCENT_COLOR = longPreferencesKey("accent_color")
         val VIEW_MODE = stringPreferencesKey("view_mode")
+        val FOLDER_ICON_SCALE = floatPreferencesKey("folder_icon_scale")
         val DUAL_PANE_DEFAULT = booleanPreferencesKey("dual_pane_default")
         val SORT_FIELD = stringPreferencesKey("sort_field")
         val SORT_ORDER = stringPreferencesKey("sort_order")
@@ -80,6 +82,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.THEME_MODE] = updated.themeMode.name
             prefs[Keys.ACCENT_COLOR] = updated.accentColorHex
             prefs[Keys.VIEW_MODE] = updated.defaultViewMode.name
+            prefs[Keys.FOLDER_ICON_SCALE] = updated.folderIconScale.coerceIn(0.65f, 1.85f)
             prefs[Keys.DUAL_PANE_DEFAULT] = updated.dualPaneDefault
             prefs[Keys.SORT_FIELD] = updated.defaultSortField.name
             prefs[Keys.SORT_ORDER] = updated.defaultSortOrder.name
@@ -142,6 +145,7 @@ class SettingsRepository(private val context: Context) {
         themeMode = runCatching { ThemeMode.valueOf(prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name) }.getOrDefault(ThemeMode.SYSTEM),
         accentColorHex = prefs[Keys.ACCENT_COLOR] ?: AccentPreset.MAC_BLUE.hex,
         defaultViewMode = runCatching { ViewMode.valueOf(prefs[Keys.VIEW_MODE] ?: ViewMode.LIST.name) }.getOrDefault(ViewMode.LIST),
+        folderIconScale = (prefs[Keys.FOLDER_ICON_SCALE] ?: 1.0f).coerceIn(0.65f, 1.85f),
         dualPaneDefault = prefs[Keys.DUAL_PANE_DEFAULT] ?: false,
         defaultSortField = runCatching { SortField.valueOf(prefs[Keys.SORT_FIELD] ?: SortField.NAME.name) }.getOrDefault(SortField.NAME),
         defaultSortOrder = runCatching { SortOrder.valueOf(prefs[Keys.SORT_ORDER] ?: SortOrder.ASCENDING.name) }.getOrDefault(SortOrder.ASCENDING),
