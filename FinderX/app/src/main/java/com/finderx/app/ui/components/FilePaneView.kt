@@ -80,6 +80,7 @@ import androidx.compose.ui.draganddrop.DragAndDropTransferData
 import androidx.compose.ui.draganddrop.mimeTypes
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -522,8 +523,13 @@ private fun FileListRow(
     var showMenu by remember { mutableStateOf(false) }
     val dateFmt = remember { SimpleDateFormat("MMM d, yyyy HH:mm", Locale.getDefault()) }
 
+    val dragTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
     val dragModifier = if (!item.isRemote && !item.isArchiveEntry && !item.path.startsWith("content://")) {
-        Modifier.dragAndDropSource(block = {
+        Modifier.dragAndDropSource(
+            drawDragDecoration = {
+                drawRoundRect(color = dragTint, cornerRadius = CornerRadius(18f, 18f))
+            }
+        ) {
             detectDragGesturesAfterLongPress(
                 onDragStart = {
                     startTransfer(
@@ -534,7 +540,7 @@ private fun FileListRow(
                 },
                 onDrag = { _, _ -> }
             )
-        })
+        }
     } else Modifier
 
     Row(
@@ -625,8 +631,13 @@ private fun FileGridCell(
     val finderColors = LocalFinderColors.current
     var showMenu by remember { mutableStateOf(false) }
 
+    val dragTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
     val dragModifier = if (!item.isRemote && !item.isArchiveEntry && !item.path.startsWith("content://")) {
-        Modifier.dragAndDropSource(block = {
+        Modifier.dragAndDropSource(
+            drawDragDecoration = {
+                drawRoundRect(color = dragTint, cornerRadius = CornerRadius(20f, 20f))
+            }
+        ) {
             detectDragGesturesAfterLongPress(
                 onDragStart = {
                     startTransfer(
@@ -637,7 +648,7 @@ private fun FileGridCell(
                 },
                 onDrag = { _, _ -> }
             )
-        })
+        }
     } else Modifier
 
     Box(

@@ -59,7 +59,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew assembleDebug --console=plain --stacktrace 2>&1 | tee /tmp/debug-build.log
+          ./gradlew assembleDebug --console=plain 2>&1 | tee /tmp/debug-build.log
 
       - name: Assemble Release APK
         shell: bash
@@ -69,7 +69,7 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -o pipefail
-          ./gradlew assembleRelease --console=plain --stacktrace 2>&1 | tee /tmp/release-build.log
+          ./gradlew assembleRelease --console=plain 2>&1 | tee /tmp/release-build.log
 
       - name: Publish Build Failure Summary
         if: failure()
@@ -82,7 +82,7 @@ jobs:
                 echo ""
                 echo "### Extracted Errors from $(basename "$log")"
                 echo '```text'
-                grep -E '^(e: |FAILURE:|\* What went wrong:|> Task .* FAILED|Caused by:|ERROR:|Missing class)' "$log" | head -n 80 || true
+                grep -E '^(e: |FAILURE:|\* What went wrong:|> Task .* FAILED|Caused by:|ERROR:|Missing class|Execution failed)' "$log" | head -n 80 || true
                 echo '```'
                 echo ""
                 echo "### Tail of $(basename "$log")"
@@ -98,7 +98,14 @@ jobs:
               cat app/build/outputs/mapping/release/missing_rules.txt
               echo '```'
             fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          for log in /tmp/debug-build.log /tmp/release-build.log; do
+            if [ -f "$log" ]; then
+              grep -E '^(e: |ERROR:|Missing class)' "$log" | head -n 10 | while IFS= read -r line; do
+                echo "::error::$line"
+              done || true
+            fi
+          done
 
       - name: Prepare APK Artifacts
         run: |

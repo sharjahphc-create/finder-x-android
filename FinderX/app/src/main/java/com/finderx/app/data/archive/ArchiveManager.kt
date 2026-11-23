@@ -166,7 +166,7 @@ class ArchiveManager {
     }
 
     private fun listRarEntries(file: File, password: String?): List<ArchiveEntryItem> {
-        val archive = if (!password.isNullOrEmpty()) Archive(file, password) else Archive(file)
+        val archive = if (!password.isNullOrEmpty()) Archive(file, null, password) else Archive(file)
         archive.use { rar ->
             return rar.fileHeaders.map { h ->
                 val norm = h.fileName.replace('\\', '/')
@@ -222,7 +222,7 @@ class ArchiveManager {
     }
 
     private fun extractRar(file: File, dest: File, password: String?, selected: Set<String>?, onProgress: (ArchiveProgress) -> Unit, isCancelled: () -> Boolean) {
-        val archive = if (!password.isNullOrEmpty()) Archive(file, password) else Archive(file)
+        val archive = if (!password.isNullOrEmpty()) Archive(file, null, password) else Archive(file)
         archive.use { rar ->
             val headers = rar.fileHeaders.filter { selected == null || matchesSelection(it.fileName.replace('\\', '/'), selected) }
             headers.forEachIndexed { idx, h ->
