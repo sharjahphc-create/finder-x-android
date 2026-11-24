@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.formatFileSize
+import com.finderx.app.service.ApkInstallResultReceiver
 import com.finderx.app.service.FileOperationService
 import com.finderx.app.ui.components.ArchivePasswordDialog
 import com.finderx.app.ui.components.BatchRenameDialog
@@ -88,7 +89,10 @@ fun MainFinderScreen(
     onShareFiles: (List<FileItem>) -> Unit,
     onOpenWith: (FileItem) -> Unit,
     onCreateShortcut: (FileItem) -> Unit,
-    onRequestAllFilesAccess: () -> Unit
+    onRequestAllFilesAccess: () -> Unit,
+    canInstallApps: Boolean,
+    onInstallApk: (FileItem) -> Unit,
+    onRequestInstallAppsPermission: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -115,6 +119,8 @@ fun MainFinderScreen(
     val tagFilter by viewModel.tagFilter.collectAsState()
     val snackbarMessage by viewModel.snackbarMessage.collectAsState()
     val shizukuStatus by viewModel.shizukuStatus.collectAsState()
+    val pendingApkInstall by viewModel.pendingApkInstall.collectAsState()
+    val apkInstallEvent by ApkInstallResultReceiver.installEvent.collectAsState()
 
     val activePane: PaneState = if (activePaneId == PaneId.LEFT) leftPane else rightPane
     val snackbarHostState = remember { SnackbarHostState() }
@@ -131,6 +137,20 @@ fun MainFinderScreen(
         snackbarMessage?.let { msg ->
             snackbarHostState.showSnackbar(msg)
             viewModel.consumeMessage()
+        }
+    }
+
+    LaunchedEffect(pendingApkInstall) {
+        pendingApkInstall?.let { apkItem ->
+            onInstallApk(apkItem)
+            viewModel.consumePendingApkInstall()
+        }
+    }
+
+    LaunchedEffect(apkInstallEvent) {
+        apkInstallEvent?.let { msg ->
+            viewModel.showMessage(msg)
+            ApkInstallResultReceiver.consumeEvent()
         }
     }
 
@@ -290,6 +310,7 @@ fun MainFinderScreen(
                                         onExtractArchive = { item, toSub -> viewModel.extractArchive(pane.paneId, item.path, toSub) },
                                         onShareItems = onShareFiles,
                                         onWifiShareItems = { viewModel.startWifiShareWithItems(it) },
+                                        onInstallApk = { viewModel.requestApkInstall(it) },
                                         onOpenWith = onOpenWith,
                                         onOpenAs = { item, vType -> viewModel.openViewer(item, vType) },
                                         onCreateShortcut = onCreateShortcut,
@@ -405,6 +426,9 @@ fun MainFinderScreen(
                             )
                             AppSection.APK_MANAGER -> ApkManagerScreen(
                                 apkManager = viewModel.container.apkManagerEngine,
+                                canInstallApps = canInstallApps,
+                                onRequestInstallPermission = onRequestInstallAppsPermission,
+                                onInstallApkFile = { onInstallApk(it) },
                                 onMessage = { viewModel.showMessage(it) }
                             )
                             AppSection.SECURE_VAULT -> SecureVaultScreen(
@@ -423,6 +447,8 @@ fun MainFinderScreen(
                                 onRefreshShizukuStatus = { viewModel.refreshShizukuStatus() },
                                 onOpenAndroidData = { viewModel.openAndroidDataFolder(obb = false) },
                                 onOpenAndroidObb = { viewModel.openAndroidDataFolder(obb = true) },
+                                canInstallApps = canInstallApps,
+                                onRequestInstallAppsPermission = onRequestInstallAppsPermission,
                                 onRequestAllFilesAccess = onRequestAllFilesAccess,
                                 onMountSaf = onOpenSafPicker,
                                 onMessage = { viewModel.showMessage(it) }

@@ -21,11 +21,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.os.LocaleListCompat
+import androidx.lifecycle.lifecycleScope
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.ui.components.PermissionOnboardingScreen
 import com.finderx.app.ui.screens.MainFinderScreen
 import com.finderx.app.ui.state.MainViewModel
 import com.finderx.app.ui.theme.FinderXTheme
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
@@ -36,6 +40,8 @@ class MainActivity : AppCompatActivity() {
 
     private var hasStorageAccess by mutableStateOf(false)
     private var onboardingBypassed by mutableStateOf(false)
+    private var canInstallApps by mutableStateOf(false)
+    private var pendingInstallApk: FileItem? = null
 
     private val legacyStoragePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -64,10 +70,25 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private val unknownSourcesPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        val allowed = appContainer.apkManagerEngine.canRequestPackageInstalls()
+        canInstallApps = allowed
+        val pending = pendingInstallApk
+        pendingInstallApk = null
+        if (allowed && pending != null) {
+            installApkItem(pending)
+        } else if (allowed) {
+            viewModel.showMessage("Installing apps is now allowed")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         hasStorageAccess = checkStoragePermission()
+        canInstallApps = appContainer.apkManagerEngine.canRequestPackageInstalls()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(
@@ -116,7 +137,10 @@ class MainActivity : AppCompatActivity() {
                         onShareFiles = { files -> shareFiles(files) },
                         onOpenWith = { file -> openWith(file) },
                         onCreateShortcut = { file -> createShortcut(file) },
-                        onRequestAllFilesAccess = { requestStorageAccess() }
+                        onRequestAllFilesAccess = { requestStorageAccess() },
+                        canInstallApps = canInstallApps,
+                        onInstallApk = { apk -> installApkItem(apk) },
+                        onRequestInstallAppsPermission = { requestInstallAppsPermission() }
                     )
                 }
             }
@@ -126,6 +150,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         appContainer.shizukuFileHelper.refreshStatus()
+        canInstallApps = appContainer.apkManagerEngine.canRequestPackageInstalls()
         val granted = checkStoragePermission()
         if (granted != hasStorageAccess) {
             hasStorageAccess = granted
@@ -184,6 +209,51 @@ class MainActivity : AppCompatActivity() {
     private fun createShortcut(file: FileItem) {
         val ok = appContainer.fileSystemRepository.pinHomeShortcut(file)
         viewModel.showMessage(if (ok) "Shortcut requested for ${file.name}" else "Launcher does not support pinned shortcuts")
+    }
+
+    private fun requestInstallAppsPermission() {
+        runCatching {
+            unknownSourcesPermissionLauncher.launch(appContainer.apkManagerEngine.buildUnknownSourcesSettingsIntent())
+        }.onFailure {
+            viewModel.showMessage("Open Android Settings → Apps → FinderX → Install unknown apps")
+        }
+    }
+
+    private fun installApkItem(item: FileItem) {
+        val file = File(item.path)
+        if (!file.exists()) {
+            viewModel.showMessage("APK file not found: ${item.name}")
+            return
+        }
+        val allowed = appContainer.apkManagerEngine.canRequestPackageInstalls()
+        canInstallApps = allowed
+        if (!allowed) {
+            pendingInstallApk = item
+            viewModel.showMessage("Allow 'Install unknown apps' for FinderX to install ${item.name}")
+            requestInstallAppsPermission()
+            return
+        }
+        val ext = file.extension.lowercase(Locale.ROOT)
+        if (ext in setOf("apks", "xapk", "apkm")) {
+            lifecycleScope.launch {
+                viewModel.showMessage("Preparing ${file.name}...")
+                appContainer.apkManagerEngine.installSplitBundle(file).fold(
+                    onSuccess = { msg -> viewModel.showMessage(msg) },
+                    onFailure = { err -> viewModel.showMessage("Split install failed: ${err.message}") }
+                )
+            }
+        } else {
+            runCatching {
+                startActivity(appContainer.apkManagerEngine.buildInstallApkIntent(file))
+            }.onFailure {
+                lifecycleScope.launch {
+                    appContainer.apkManagerEngine.installApkViaSession(file).fold(
+                        onSuccess = { msg -> viewModel.showMessage(msg) },
+                        onFailure = { err -> viewModel.showMessage("Unable to install APK: ${err.message}") }
+                    )
+                }
+            }
+        }
     }
 
     companion object {

@@ -101,7 +101,7 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
   {
     id: 'engines-services',
     title: 'Archives, Wi-Fi Share, Network Servers, Tools & Services',
-    badge: '12 files',
+    badge: '13 files',
     icon: <Server className="w-4 h-4 text-[#FF9500]" />,
     files: [
       'app/src/main/java/com/finderx/app/data/archive/ArchiveManager.kt',
@@ -112,6 +112,7 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
       'app/src/main/java/com/finderx/app/data/tools/ApkManagerEngine.kt',
       'app/src/main/java/com/finderx/app/data/tools/FileToolsEngine.kt',
       'app/src/main/java/com/finderx/app/data/tools/SecureVaultEngine.kt',
+      'app/src/main/java/com/finderx/app/service/ApkInstallResultReceiver.kt',
       'app/src/main/java/com/finderx/app/service/FileOperationService.kt',
       'app/src/main/java/com/finderx/app/service/FtpQuickSettingsTileService.kt',
       'app/src/main/java/com/finderx/app/service/FtpServerService.kt',
@@ -266,7 +267,7 @@ export default function App() {
               className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-[#007AFF] hover:bg-[#0066D6] text-white text-xs font-semibold shadow-sm transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Download GitHub ZIP (169 KB)</span>
+              <span>Download GitHub ZIP (174 KB)</span>
             </a>
           </div>
         </header>

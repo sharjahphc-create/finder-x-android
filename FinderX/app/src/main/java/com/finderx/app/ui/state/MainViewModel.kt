@@ -88,6 +88,9 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+    private val _pendingApkInstall = MutableStateFlow<FileItem?>(null)
+    val pendingApkInstall: StateFlow<FileItem?> = _pendingApkInstall.asStateFlow()
+
     init {
         FileOperationService.onOperationFinishedCallback = { refreshAllPanes() }
         viewModelScope.launch {
@@ -227,6 +230,7 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
                     .fold(onSuccess = { openViewer(container.fileSystemRepository.toFileItem(it, null)) }, onFailure = { showMessage("Download failed: ${it.message}") })
             }
             item.isDirectory -> navigatePane(paneId, item.path)
+            item.category == FileCategory.APK -> requestApkInstall(item)
             item.isArchiveFile -> {
                 if (container.shizukuFileHelper.isRestrictedAndroidPath(item.path)) {
                     viewModelScope.launch {
@@ -255,7 +259,39 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 
+    fun requestApkInstall(item: FileItem) {
+        if (container.shizukuFileHelper.isRestrictedAndroidPath(item.path)) {
+            viewModelScope.launch {
+                container.fileSystemRepository.resolveReadableLocalFile(item, settings.value.shizukuEnabled).fold(
+                    onSuccess = { staged ->
+                        _pendingApkInstall.value = container.fileSystemRepository.toFileItem(staged, item.tagColor).copy(name = item.name)
+                    },
+                    onFailure = { showMessage(it.message ?: "Unable to read APK via Shizuku") }
+                )
+            }
+        } else {
+            _pendingApkInstall.value = item
+        }
+    }
+
+    fun consumePendingApkInstall() {
+        _pendingApkInstall.value = null
+    }
+
     fun openFileFromPath(path: String) {
+        val ext = path.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (ext in setOf("apk", "apks", "xapk", "apkm")) {
+            val stub = FileItem(
+                path = path,
+                name = path.substringAfterLast('/'),
+                isDirectory = false,
+                size = File(path).takeIf { it.exists() }?.length() ?: 0L,
+                lastModified = File(path).takeIf { it.exists() }?.lastModified() ?: 0L,
+                mimeType = "application/vnd.android.package-archive"
+            )
+            requestApkInstall(stub)
+            return
+        }
         if (container.shizukuFileHelper.isRestrictedAndroidPath(path)) {
             val stub = FileItem(
                 path = path,

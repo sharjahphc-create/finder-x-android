@@ -57,6 +57,8 @@ fun SettingsScreen(
     onRefreshShizukuStatus: () -> Unit,
     onOpenAndroidData: () -> Unit,
     onOpenAndroidObb: () -> Unit,
+    canInstallApps: Boolean,
+    onRequestInstallAppsPermission: () -> Unit,
     onRequestAllFilesAccess: () -> Unit,
     onMountSaf: () -> Unit,
     onMessage: (String) -> Unit
@@ -208,6 +210,28 @@ fun SettingsScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onRequestAllFilesAccess) { Text("All Files Access") }
                     OutlinedButton(onClick = onMountSaf) { Text("Mount SD / USB") }
+                }
+
+                HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text("Install Apps (Unknown Sources)", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = if (canInstallApps) "Allowed — tap any .apk / .apks / .xapk to install" else "Not allowed — enable to install APK apps from FinderX",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (canInstallApps) Color(0xFF28A745) else finderColors.secondaryText
+                        )
+                    }
+                    if (canInstallApps) {
+                        OutlinedButton(onClick = onRequestInstallAppsPermission) { Text("Manage") }
+                    } else {
+                        Button(onClick = onRequestInstallAppsPermission) { Text("Allow") }
+                    }
                 }
             }
         }

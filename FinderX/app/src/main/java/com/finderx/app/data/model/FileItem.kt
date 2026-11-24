@@ -66,7 +66,7 @@ data class FileItem(
                 in HTML_EXTENSIONS -> FileCategory.HTML
                 in CODE_EXTENSIONS -> FileCategory.CODE
                 in ARCHIVE_EXTENSIONS -> FileCategory.ARCHIVE
-                "apk", "apks", "xapk" -> FileCategory.APK
+                "apk", "apks", "xapk", "apkm" -> FileCategory.APK
                 in DOC_EXTENSIONS -> FileCategory.DOCUMENT
                 else -> FileCategory.OTHER
             }

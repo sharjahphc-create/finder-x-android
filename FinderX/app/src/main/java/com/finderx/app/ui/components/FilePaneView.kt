@@ -39,6 +39,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -134,6 +135,7 @@ fun FilePaneView(
     onExtractArchive: (FileItem, Boolean) -> Unit,
     onShareItems: (List<FileItem>) -> Unit,
     onWifiShareItems: (List<FileItem>) -> Unit = {},
+    onInstallApk: (FileItem) -> Unit = {},
     onOpenWith: (FileItem) -> Unit,
     onOpenAs: (FileItem, ViewerType) -> Unit,
     onCreateShortcut: (FileItem) -> Unit,
@@ -387,6 +389,7 @@ fun FilePaneView(
                                     onExtract = { sub -> onExtractArchive(item, sub) },
                                     onShare = { onShareItems(listOf(item)) },
                                     onWifiShare = { onWifiShareItems(listOf(item)) },
+                                    onInstallApk = { onInstallApk(item) },
                                     onOpenWith = { onOpenWith(item) },
                                     onOpenAs = { t -> onOpenAs(item, t) },
                                     onCreateShortcut = { onCreateShortcut(item) },
@@ -421,6 +424,7 @@ fun FilePaneView(
                                     onExtract = { sub -> onExtractArchive(item, sub) },
                                     onShare = { onShareItems(listOf(item)) },
                                     onWifiShare = { onWifiShareItems(listOf(item)) },
+                                    onInstallApk = { onInstallApk(item) },
                                     onOpenWith = { onOpenWith(item) },
                                     onOpenAs = { t -> onOpenAs(item, t) },
                                     onCreateShortcut = { onCreateShortcut(item) },
@@ -531,6 +535,7 @@ private fun FileListRow(
     onExtract: (Boolean) -> Unit,
     onShare: () -> Unit,
     onWifiShare: () -> Unit,
+    onInstallApk: () -> Unit,
     onOpenWith: () -> Unit,
     onOpenAs: (ViewerType) -> Unit,
     onCreateShortcut: () -> Unit,
@@ -616,6 +621,7 @@ private fun FileListRow(
                     onExtract = onExtract,
                     onShare = onShare,
                     onWifiShare = onWifiShare,
+                    onInstallApk = onInstallApk,
                     onOpenWith = onOpenWith,
                     onOpenAs = onOpenAs,
                     onCreateShortcut = onCreateShortcut,
@@ -643,6 +649,7 @@ private fun FileGridCell(
     onExtract: (Boolean) -> Unit,
     onShare: () -> Unit,
     onWifiShare: () -> Unit,
+    onInstallApk: () -> Unit,
     onOpenWith: () -> Unit,
     onOpenAs: (ViewerType) -> Unit,
     onCreateShortcut: () -> Unit,
@@ -700,6 +707,7 @@ private fun FileGridCell(
                     onExtract = onExtract,
                     onShare = onShare,
                     onWifiShare = onWifiShare,
+                    onInstallApk = onInstallApk,
                     onOpenWith = onOpenWith,
                     onOpenAs = onOpenAs,
                     onCreateShortcut = onCreateShortcut,
@@ -749,12 +757,20 @@ private fun ItemContextMenu(
     onExtract: (Boolean) -> Unit,
     onShare: () -> Unit,
     onWifiShare: () -> Unit,
+    onInstallApk: () -> Unit,
     onOpenWith: () -> Unit,
     onOpenAs: (ViewerType) -> Unit,
     onCreateShortcut: () -> Unit,
     onSetTag: (TagColor?) -> Unit
 ) {
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (item.category == FileCategory.APK) {
+            DropdownMenuItem(
+                text = { Text("Install App", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary) },
+                leadingIcon = { Icon(Icons.Outlined.Android, null, tint = MaterialTheme.colorScheme.primary) },
+                onClick = { onDismiss(); onInstallApk() }
+            )
+        }
         DropdownMenuItem(text = { Text("Quick Look") }, leadingIcon = { Icon(Icons.Outlined.RemoveRedEye, null) }, onClick = { onDismiss(); onQuickLook() })
         if (!item.isDirectory) {
             DropdownMenuItem(text = { Text("Open With...") }, leadingIcon = { Icon(Icons.Outlined.OpenInNew, null) }, onClick = { onDismiss(); onOpenWith() })

@@ -101,5 +101,9 @@
             android:exported="true"
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
+        <receiver
+            android:name=".service.ApkInstallResultReceiver"
+            android:exported="false" />
     </application>
 </manifest>
