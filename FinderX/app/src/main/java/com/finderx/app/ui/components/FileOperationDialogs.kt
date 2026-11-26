@@ -1,5 +1,6 @@
 package com.finderx.app.ui.components
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,9 +11,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -27,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.finderx.app.data.model.ArchiveFormat
 import com.finderx.app.data.model.BatchRenamePreview
@@ -36,6 +40,11 @@ import com.finderx.app.data.model.ConflictRequest
 import com.finderx.app.data.model.ConflictResolution
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.SearchQuery
+import com.finderx.app.data.model.formatFileSize
+import com.finderx.app.ui.state.IncomingExternalFile
+import com.finderx.app.ui.state.IncomingFileRequest
+import java.io.File
+import java.util.Locale
 
 @Composable
 fun CreateItemDialog(
@@ -345,5 +354,192 @@ fun BatchRenameDialog(
             TextButton(onClick = { onApply(previews); onDismiss() }) { Text("Apply Rename") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+fun IncomingFileDialog(
+    request: IncomingFileRequest,
+    currentFolderPath: String,
+    primaryRoot: String,
+    onDismiss: () -> Unit,
+    onSaveAs: (destDirPath: String, customSingleName: String?) -> Unit,
+    onOpenFile: (IncomingExternalFile) -> Unit,
+    onWifiShare: (List<IncomingExternalFile>) -> Unit
+) {
+    val singleFile = request.files.singleOrNull()
+    val defaultDownloadDir = File(primaryRoot, "Download").absolutePath
+    val usableCurrentDir = currentFolderPath.takeIf {
+        it.isNotBlank() && !it.startsWith("content://") && !it.contains("!/")
+    }
+    var showSaveAsForm by remember(request) { mutableStateOf(request.preferSaveAs || request.files.size > 1) }
+    var fileName by remember(request) { mutableStateOf(singleFile?.displayName.orEmpty()) }
+    var destinationPath by remember(request) {
+        mutableStateOf(
+            if (request.preferSaveAs) usableCurrentDir ?: defaultDownloadDir
+            else defaultDownloadDir
+        )
+    }
+
+    val quickFolders = remember(primaryRoot, usableCurrentDir) {
+        buildList {
+            if (usableCurrentDir != null) add("Current" to usableCurrentDir)
+            add("Download" to File(primaryRoot, "Download").absolutePath)
+            add("Documents" to File(primaryRoot, "Documents").absolutePath)
+            add("Pictures" to File(primaryRoot, "Pictures").absolutePath)
+            add("Music" to File(primaryRoot, "Music").absolutePath)
+            add("Movies" to File(primaryRoot, "Movies").absolutePath)
+            add("Internal" to primaryRoot)
+        }.distinctBy { it.second }
+    }
+
+    val totalBytes = remember(request) { request.files.sumOf { it.sizeBytes } }
+    val singleExt = singleFile?.displayName?.substringAfterLast('.', "")?.lowercase(Locale.ROOT).orEmpty()
+    val openButtonLabel = when {
+        singleExt in setOf("apk", "apks", "xapk", "apkm") -> "Install App"
+        singleExt in FileItem.ARCHIVE_EXTENSIONS || singleFile?.displayName?.lowercase(Locale.ROOT)?.endsWith(".tar.gz") == true -> "Browse Archive"
+        else -> "Open in FinderX"
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                if (showSaveAsForm) {
+                    if (request.files.size == 1) "Save File As" else "Save ${request.files.size} Files As"
+                } else {
+                    "Open File with FinderX"
+                }
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (singleFile != null) {
+                    Text(
+                        singleFile.displayName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        "${formatFileSize(singleFile.sizeBytes)} • ${singleFile.mimeType.ifBlank { "File" }}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Text(
+                        "${request.files.size} files (${formatFileSize(totalBytes)})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    request.files.take(4).forEach { f ->
+                        Text(
+                            "• ${f.displayName} (${formatFileSize(f.sizeBytes)})",
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (request.files.size > 4) {
+                        Text(
+                            "+ ${request.files.size - 4} more file(s)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (showSaveAsForm) {
+                    if (singleFile != null) {
+                        OutlinedTextField(
+                            value = fileName,
+                            onValueChange = { fileName = it },
+                            label = { Text("File name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Text("Quick folder", style = MaterialTheme.typography.labelLarge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        quickFolders.forEach { (label, path) ->
+                            FilterChip(
+                                selected = destinationPath == path,
+                                onClick = { destinationPath = path },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = destinationPath,
+                        onValueChange = { destinationPath = it },
+                        label = { Text("Save to folder") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (singleFile != null) {
+                            OutlinedButton(
+                                onClick = { onOpenFile(singleFile) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(openButtonLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = { onWifiShare(request.files) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Wi-Fi Share", maxLines = 1)
+                        }
+                    }
+                } else if (singleFile != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = { onOpenFile(singleFile) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(openButtonLabel)
+                        }
+                        OutlinedButton(
+                            onClick = { showSaveAsForm = true },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Save As to Folder...")
+                        }
+                        OutlinedButton(
+                            onClick = { onWifiShare(request.files) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Send via Wi-Fi Share")
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (showSaveAsForm) {
+                TextButton(
+                    enabled = destinationPath.isNotBlank() && (singleFile == null || fileName.isNotBlank()),
+                    onClick = {
+                        onSaveAs(destinationPath.trim(), singleFile?.let { fileName.trim() })
+                    }
+                ) {
+                    Text(if (request.files.size == 1) "Save Here" else "Save All")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
     )
 }

@@ -7,7 +7,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.provider.OpenableColumns
 import android.provider.Settings
+import android.webkit.MimeTypeMap
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,9 +27,13 @@ import androidx.lifecycle.lifecycleScope
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.ui.components.PermissionOnboardingScreen
 import com.finderx.app.ui.screens.MainFinderScreen
+import com.finderx.app.ui.state.IncomingExternalFile
+import com.finderx.app.ui.state.IncomingFileRequest
 import com.finderx.app.ui.state.MainViewModel
 import com.finderx.app.ui.theme.FinderXTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
@@ -160,13 +166,241 @@ class MainActivity : AppCompatActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleIncomingIntent(intent)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {
-        val shortcutPath = intent?.getStringExtra(EXTRA_SHORTCUT_PATH) ?: return
-        val isDir = intent.getBooleanExtra(EXTRA_SHORTCUT_IS_DIR, true)
-        if (isDir) viewModel.navigateActivePane(shortcutPath) else viewModel.openFileFromPath(shortcutPath)
+        if (intent == null) return
+
+        val shortcutPath = intent.getStringExtra(EXTRA_SHORTCUT_PATH)
+        if (!shortcutPath.isNullOrBlank()) {
+            onboardingBypassed = true
+            val isDir = intent.getBooleanExtra(EXTRA_SHORTCUT_IS_DIR, true)
+            if (isDir) viewModel.navigateActivePane(shortcutPath) else viewModel.openFileFromPath(shortcutPath)
+            return
+        }
+
+        when (intent.action) {
+            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> {
+                val mime = intent.type.orEmpty()
+                val dataUri = intent.data
+                if (mime == "resource/folder" || mime == "vnd.android.document/directory") {
+                    val dirPath = dataUri?.takeIf { it.scheme == "file" }?.path
+                        ?: intent.getStringExtra("org.openintents.extra.ABSOLUTE_PATH")
+                    if (!dirPath.isNullOrBlank() && File(dirPath).isDirectory) {
+                        onboardingBypassed = true
+                        viewModel.navigateActivePane(dirPath)
+                        return
+                    }
+                }
+                if (dataUri != null && dataUri.scheme == "file") {
+                    val file = dataUri.path?.let { File(it) }
+                    if (file != null && file.isDirectory) {
+                        onboardingBypassed = true
+                        viewModel.navigateActivePane(file.absolutePath)
+                        return
+                    }
+                }
+                val uris = buildList {
+                    dataUri?.let { add(it) }
+                    if (isEmpty()) {
+                        intent.clipData?.let { clip ->
+                            for (i in 0 until clip.itemCount) {
+                                clip.getItemAt(i)?.uri?.let { add(it) }
+                            }
+                        }
+                    }
+                }
+                if (uris.isNotEmpty()) {
+                    onboardingBypassed = true
+                    stageAndPresentIncomingUris(uris, intent.type, preferSaveAs = false)
+                }
+            }
+
+            Intent.ACTION_SEND -> {
+                val streamUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                val uris = buildList {
+                    streamUri?.let { add(it) }
+                    if (isEmpty()) {
+                        intent.clipData?.let { clip ->
+                            for (i in 0 until clip.itemCount) {
+                                clip.getItemAt(i)?.uri?.let { add(it) }
+                            }
+                        }
+                    }
+                }
+                if (uris.isNotEmpty()) {
+                    onboardingBypassed = true
+                    stageAndPresentIncomingUris(uris, intent.type, preferSaveAs = true)
+                } else {
+                    val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                    if (!sharedText.isNullOrBlank()) {
+                        onboardingBypassed = true
+                        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+                        stageAndPresentSharedText(sharedText, subject)
+                    }
+                }
+            }
+
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val streamUris: List<Uri> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+                }
+                val uris = streamUris.ifEmpty {
+                    buildList {
+                        intent.clipData?.let { clip ->
+                            for (i in 0 until clip.itemCount) {
+                                clip.getItemAt(i)?.uri?.let { add(it) }
+                            }
+                        }
+                    }
+                }
+                if (uris.isNotEmpty()) {
+                    onboardingBypassed = true
+                    stageAndPresentIncomingUris(uris, intent.type, preferSaveAs = true)
+                }
+            }
+        }
+    }
+
+    private fun stageAndPresentIncomingUris(
+        uris: List<Uri>,
+        fallbackMime: String?,
+        preferSaveAs: Boolean
+    ) {
+        lifecycleScope.launch {
+            val stagedFiles = withContext(Dispatchers.IO) {
+                val batchDir = prepareIncomingStagingDir()
+                uris.mapNotNull { uri ->
+                    runCatching { stageIncomingUri(uri, batchDir, fallbackMime) }.getOrNull()
+                }
+            }
+            if (stagedFiles.isEmpty()) {
+                viewModel.showMessage("Unable to read incoming file(s)")
+            } else {
+                viewModel.presentIncomingFiles(IncomingFileRequest(stagedFiles, preferSaveAs))
+            }
+        }
+    }
+
+    private fun stageAndPresentSharedText(text: String, subject: String?) {
+        lifecycleScope.launch {
+            val staged = withContext(Dispatchers.IO) {
+                runCatching {
+                    val batchDir = prepareIncomingStagingDir()
+                    val baseName = sanitizeExternalFileName(subject?.takeIf { it.isNotBlank() } ?: "shared_note")
+                    val finalName = if (baseName.endsWith(".txt", ignoreCase = true)) baseName else "$baseName.txt"
+                    val outFile = File(batchDir, finalName)
+                    outFile.writeText(text)
+                    IncomingExternalFile(
+                        stagedPath = outFile.absolutePath,
+                        displayName = outFile.name,
+                        mimeType = "text/plain",
+                        sizeBytes = outFile.length()
+                    )
+                }.getOrNull()
+            }
+            if (staged == null) {
+                viewModel.showMessage("Unable to prepare shared text")
+            } else {
+                viewModel.presentIncomingFiles(IncomingFileRequest(listOf(staged), preferSaveAs = true))
+            }
+        }
+    }
+
+    private fun prepareIncomingStagingDir(): File {
+        val root = File(cacheDir, "incoming_external")
+        if (root.exists()) {
+            val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            root.listFiles()?.forEach { child ->
+                if (child.lastModified() < cutoff) child.deleteRecursively()
+            }
+        }
+        return File(root, System.currentTimeMillis().toString()).apply { mkdirs() }
+    }
+
+    private fun stageIncomingUri(uri: Uri, batchDir: File, fallbackMime: String?): IncomingExternalFile? {
+        var displayName: String? = null
+        if (uri.scheme == "content") {
+            runCatching {
+                contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) displayName = cursor.getString(idx)
+                    }
+                }
+            }
+        }
+        val rawName = displayName?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            ?: "downloaded_file"
+
+        val resolvedMime = runCatching { contentResolver.getType(uri) }.getOrNull()
+            ?.takeIf { it.isNotBlank() && it != "*/*" }
+            ?: fallbackMime?.takeIf { it.isNotBlank() && it != "*/*" }
+            ?: appContainer.fileSystemRepository.guessMimeType(rawName)
+
+        var safeName = sanitizeExternalFileName(rawName)
+        if (!safeName.contains('.')) {
+            val inferredExt = when (resolvedMime.lowercase(Locale.ROOT)) {
+                "application/vnd.android.package-archive" -> "apk"
+                "application/zip" -> "zip"
+                "application/pdf" -> "pdf"
+                else -> MimeTypeMap.getSingleton().getExtensionFromMimeType(resolvedMime)
+            }
+            if (!inferredExt.isNullOrBlank()) {
+                safeName = "$safeName.$inferredExt"
+            }
+        }
+
+        var target = File(batchDir, safeName)
+        if (target.exists()) {
+            target = appContainer.fileSystemRepository.resolveUniqueFile(batchDir, safeName)
+        }
+
+        val copied = if (uri.scheme == "file") {
+            val src = uri.path?.let { File(it) }
+            if (src != null && src.exists() && src.isFile) {
+                src.inputStream().use { inp -> target.outputStream().use { out -> inp.copyTo(out, 64 * 1024) } }
+                true
+            } else false
+        } else {
+            contentResolver.openInputStream(uri)?.use { inp ->
+                target.outputStream().use { out -> inp.copyTo(out, 64 * 1024) }
+                true
+            } ?: false
+        }
+
+        if (!copied) {
+            target.delete()
+            return null
+        }
+
+        return IncomingExternalFile(
+            stagedPath = target.absolutePath,
+            displayName = target.name,
+            mimeType = resolvedMime,
+            sizeBytes = target.length()
+        )
+    }
+
+    private fun sanitizeExternalFileName(raw: String): String {
+        val cleaned = raw
+            .replace('/', '_')
+            .replace('\\', '_')
+            .replace(Regex("[\\u0000-\\u001F:*?\"<>|]"), "_")
+            .trim()
+            .trimStart('.')
+        return if (cleaned.isBlank() || cleaned == "." || cleaned == "..") "downloaded_file" else cleaned.take(200)
     }
 
     private fun checkStoragePermission(): Boolean {

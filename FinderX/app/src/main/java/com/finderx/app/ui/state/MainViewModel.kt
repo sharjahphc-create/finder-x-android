@@ -22,6 +22,7 @@ import com.finderx.app.data.model.TagColor
 import com.finderx.app.data.model.ViewMode
 import com.finderx.app.di.AppContainer
 import com.finderx.app.service.FileOperationService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 import java.util.UUID
@@ -90,6 +92,9 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
 
     private val _pendingApkInstall = MutableStateFlow<FileItem?>(null)
     val pendingApkInstall: StateFlow<FileItem?> = _pendingApkInstall.asStateFlow()
+
+    private val _incomingFileRequest = MutableStateFlow<IncomingFileRequest?>(null)
+    val incomingFileRequest: StateFlow<IncomingFileRequest?> = _incomingFileRequest.asStateFlow()
 
     init {
         FileOperationService.onOperationFinishedCallback = { refreshAllPanes() }
@@ -276,6 +281,137 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
 
     fun consumePendingApkInstall() {
         _pendingApkInstall.value = null
+    }
+
+    fun presentIncomingFiles(request: IncomingFileRequest) {
+        if (request.files.isEmpty()) return
+        _currentSection.value = AppSection.FILES
+        _incomingFileRequest.value = request
+    }
+
+    fun dismissIncomingFiles() {
+        _incomingFileRequest.value = null
+    }
+
+    fun openIncomingFile(incoming: IncomingExternalFile) {
+        _incomingFileRequest.value = null
+        val staged = File(incoming.stagedPath)
+        if (!staged.exists()) {
+            showMessage("Incoming file is no longer available")
+            return
+        }
+        val effectiveMime = incoming.mimeType.ifBlank { container.fileSystemRepository.guessMimeType(incoming.displayName) }
+        val item = container.fileSystemRepository.toFileItem(staged, null).copy(
+            name = incoming.displayName,
+            mimeType = effectiveMime
+        )
+        val ext = incoming.displayName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        when {
+            ext in setOf("apk", "apks", "xapk", "apkm") -> requestApkInstall(item)
+            item.isArchiveFile -> {
+                _currentSection.value = AppSection.FILES
+                openArchiveInPane(_activePaneId.value, staged.absolutePath)
+            }
+            else -> openViewer(item, siblingList = listOf(item))
+        }
+    }
+
+    fun wifiShareIncomingFiles(files: List<IncomingExternalFile>) {
+        _incomingFileRequest.value = null
+        val items = files.mapNotNull { inc ->
+            val f = File(inc.stagedPath)
+            if (!f.exists()) return@mapNotNull null
+            container.fileSystemRepository.toFileItem(f, null).copy(
+                name = inc.displayName,
+                mimeType = inc.mimeType.ifBlank { container.fileSystemRepository.guessMimeType(inc.displayName) }
+            )
+        }
+        if (items.isEmpty()) {
+            showMessage("No incoming files available to share")
+            return
+        }
+        startWifiShareWithItems(items)
+    }
+
+    fun saveIncomingFiles(
+        request: IncomingFileRequest,
+        destDirPath: String,
+        customSingleName: String? = null
+    ) {
+        val cleanDest = destDirPath.trim()
+        if (cleanDest.isBlank() || cleanDest.startsWith("content://") || cleanDest.contains("!/")) {
+            showMessage("Choose a local storage folder to save")
+            return
+        }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val destDir = File(cleanDest)
+                    if (!destDir.exists() && !destDir.mkdirs()) {
+                        error("Cannot create destination folder: $cleanDest")
+                    }
+                    if (!destDir.isDirectory) {
+                        error("Destination is not a folder")
+                    }
+                    val destCanonical = destDir.canonicalFile
+                    var savedCount = 0
+                    var lastSavedName = ""
+                    for (incoming in request.files) {
+                        val staged = File(incoming.stagedPath)
+                        if (!staged.exists()) continue
+                        val rawName = if (request.files.size == 1 && !customSingleName.isNullOrBlank()) {
+                            customSingleName
+                        } else {
+                            incoming.displayName
+                        }
+                        val safeName = sanitizeIncomingFileName(rawName)
+                        var target = File(destCanonical, safeName)
+                        val destPrefix = if (destCanonical.canonicalPath.endsWith(File.separator)) {
+                            destCanonical.canonicalPath
+                        } else {
+                            destCanonical.canonicalPath + File.separator
+                        }
+                        if (!target.canonicalPath.startsWith(destPrefix)) {
+                            error("Invalid file name")
+                        }
+                        if (target.exists()) {
+                            target = container.fileSystemRepository.resolveUniqueFile(destCanonical, safeName)
+                        }
+                        staged.inputStream().use { input ->
+                            target.outputStream().use { output ->
+                                input.copyTo(output, 64 * 1024)
+                            }
+                        }
+                        savedCount++
+                        lastSavedName = target.name
+                    }
+                    require(savedCount > 0) { "No incoming files could be saved" }
+                    Triple(savedCount, lastSavedName, destDir.absolutePath)
+                }
+            }
+            result.fold(
+                onSuccess = { (count, lastName, savedDir) ->
+                    _incomingFileRequest.value = null
+                    navigateActivePane(savedDir)
+                    refreshAllPanes()
+                    val folderLabel = File(savedDir).name.ifBlank { savedDir }
+                    showMessage(if (count == 1) "Saved \"$lastName\" to $folderLabel" else "Saved $count files to $folderLabel")
+                },
+                onFailure = { err ->
+                    showMessage("Save failed: ${err.message ?: "Check storage permission"}")
+                }
+            )
+        }
+    }
+
+    private fun sanitizeIncomingFileName(raw: String): String {
+        val cleaned = raw
+            .replace('/', '_')
+            .replace('\\', '_')
+            .replace(Regex("[\\u0000-\\u001F:*?\"<>|]"), "_")
+            .trim()
+            .trimStart('.')
+        return if (cleaned.isBlank() || cleaned == "." || cleaned == "..") "downloaded_file" else cleaned.take(200)
     }
 
     fun openFileFromPath(path: String) {

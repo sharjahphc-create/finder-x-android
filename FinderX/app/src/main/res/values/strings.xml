@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">FinderX</string>
+    <string name="share_save_as_label">FinderX (Save As)</string>
     <string name="qs_ftp_tile_label">FinderX FTP</string>
     <string name="notif_channel_file_ops">File Operations</string>
     <string name="notif_channel_servers">File Servers (FTP &amp; WebFS)</string>

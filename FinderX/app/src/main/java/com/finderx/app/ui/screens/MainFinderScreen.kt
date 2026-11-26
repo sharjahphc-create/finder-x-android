@@ -68,6 +68,7 @@ import com.finderx.app.ui.components.CreateItemDialog
 import com.finderx.app.ui.components.FilePaneView
 import com.finderx.app.ui.components.FinderSidebar
 import com.finderx.app.ui.components.FinderTopBar
+import com.finderx.app.ui.components.IncomingFileDialog
 import com.finderx.app.ui.components.PropertiesDialog
 import com.finderx.app.ui.components.QuickLookDialog
 import com.finderx.app.ui.components.RenameDialog
@@ -120,6 +121,7 @@ fun MainFinderScreen(
     val snackbarMessage by viewModel.snackbarMessage.collectAsState()
     val shizukuStatus by viewModel.shizukuStatus.collectAsState()
     val pendingApkInstall by viewModel.pendingApkInstall.collectAsState()
+    val incomingFileRequest by viewModel.incomingFileRequest.collectAsState()
     val apkInstallEvent by ApkInstallResultReceiver.installEvent.collectAsState()
 
     val activePane: PaneState = if (activePaneId == PaneId.LEFT) leftPane else rightPane
@@ -559,6 +561,18 @@ fun MainFinderScreen(
                     viewModel.showMessage("Batch renamed $count item(s)")
                 }
             }
+        )
+    }
+
+    incomingFileRequest?.let { req ->
+        IncomingFileDialog(
+            request = req,
+            currentFolderPath = activePane.activeTab.path,
+            primaryRoot = viewModel.container.fileSystemRepository.getPrimaryStoragePath(),
+            onDismiss = { viewModel.dismissIncomingFiles() },
+            onSaveAs = { destDir, customName -> viewModel.saveIncomingFiles(req, destDir, customName) },
+            onOpenFile = { viewModel.openIncomingFile(it) },
+            onWifiShare = { viewModel.wifiShareIncomingFiles(it) }
         )
     }
 }

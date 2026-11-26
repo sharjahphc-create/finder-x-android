@@ -267,7 +267,7 @@ export default function App() {
               className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-[#007AFF] hover:bg-[#0066D6] text-white text-xs font-semibold shadow-sm transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Download GitHub ZIP (174 KB)</span>
+              <span>Download GitHub ZIP (179 KB)</span>
             </a>
           </div>
         </header>
