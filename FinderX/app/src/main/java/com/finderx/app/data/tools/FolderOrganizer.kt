@@ -492,7 +492,9 @@ object FolderOrganizer {
         if (destDir.exists()) return destDir.isDirectory
 
         val missingChain = mutableListOf<File>()
-        val rootCanonical = targetRoot?.let { runCatching { it.canonicalPath }.getOrElse { it.absolutePath } }
+        val rootCanonical = targetRoot?.let { root ->
+            runCatching { root.canonicalPath }.getOrElse { root.absolutePath }
+        }
         var cursor: File? = destDir
         while (cursor != null && !cursor.exists()) {
             missingChain += cursor
