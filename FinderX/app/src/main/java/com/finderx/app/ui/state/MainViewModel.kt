@@ -1462,8 +1462,8 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
                             id = opId,
                             type = FileOperationType.COMPRESS,
                             currentFileName = entryLabel,
-                            processedItems = ap.processedEntries,
-                            totalItems = ap.totalEntries.coerceAtLeast(1),
+                            processedItems = ap.completedCount,
+                            totalItems = ap.totalCount.coerceAtLeast(1),
                             processedBytes = 0L,
                             totalBytes = 0L
                         )
@@ -1518,8 +1518,8 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
                             id = opId,
                             type = FileOperationType.EXTRACT,
                             currentFileName = entryLabel,
-                            processedItems = ap.processedEntries,
-                            totalItems = ap.totalEntries.coerceAtLeast(1),
+                            processedItems = ap.completedCount,
+                            totalItems = ap.totalCount.coerceAtLeast(1),
                             processedBytes = 0L,
                             totalBytes = 0L
                         )
