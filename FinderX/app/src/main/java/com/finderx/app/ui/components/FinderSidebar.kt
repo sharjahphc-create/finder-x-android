@@ -101,7 +101,27 @@ fun FinderSidebar(
             }
             .verticalScroll(rememberScrollState())
             .padding(horizontal = if (isTv) 14.dp else 10.dp, vertical = if (isTv) 14.dp else 12.dp)
-    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            androidx.compose.foundation.Image(
+                painter = androidx.compose.ui.res.painterResource(com.finderx.app.R.drawable.app_icon),
+                contentDescription = "FinderX",
+                modifier = Modifier.size(28.dp)
+            )
+            Text(
+                text = "FinderX",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        Spacer(Modifier.height(8.dp))
+
         if (isTv) {
             SidebarHeader("TV HOME")
             SidebarItem(

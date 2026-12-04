@@ -51,19 +51,30 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
   {
     id: 'app-config',
     title: 'App Config, Manifest, WebFS UI & Resources',
-    badge: '16 files',
+    badge: '27 files',
     icon: <Smartphone className="w-4 h-4 text-[#5856D6]" />,
     files: [
       'app/build.gradle.kts',
       'app/proguard-rules.pro',
       'app/src/main/AndroidManifest.xml',
       'app/src/main/assets/webfs/index.html',
+      'app/src/main/res/drawable/app_icon.png',
       'app/src/main/res/drawable/ic_launcher_background.xml',
-      'app/src/main/res/drawable/ic_launcher_foreground.xml',
+      'app/src/main/res/drawable/ic_launcher_foreground.png',
       'app/src/main/res/drawable/ic_qs_ftp.xml',
-      'app/src/main/res/drawable/tv_banner.xml',
+      'app/src/main/res/drawable/tv_banner.png',
       'app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml',
       'app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml',
+      'app/src/main/res/mipmap-mdpi/ic_launcher.png',
+      'app/src/main/res/mipmap-mdpi/ic_launcher_round.png',
+      'app/src/main/res/mipmap-hdpi/ic_launcher.png',
+      'app/src/main/res/mipmap-hdpi/ic_launcher_round.png',
+      'app/src/main/res/mipmap-xhdpi/ic_launcher.png',
+      'app/src/main/res/mipmap-xhdpi/ic_launcher_round.png',
+      'app/src/main/res/mipmap-xxhdpi/ic_launcher.png',
+      'app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png',
+      'app/src/main/res/mipmap-xxxhdpi/ic_launcher.png',
+      'app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png',
       'app/src/main/res/values/colors.xml',
       'app/src/main/res/values/strings.xml',
       'app/src/main/res/values/themes.xml',
@@ -287,8 +298,8 @@ export default function App() {
               <span className="w-3 h-3 rounded-full bg-[#FEBC2E] border border-black/10" />
               <span className="w-3 h-3 rounded-full bg-[#28C840] border border-black/10" />
             </div>
-            <div className="ml-2 flex items-center gap-2">
-              <Folder className="w-4 h-4 text-[#007AFF] fill-[#007AFF]/20" />
+            <div className="ml-2 flex items-center gap-2.5">
+              <img src="/app-icon.png" alt="FinderX" className="w-6 h-6 object-contain rounded-md shadow-sm" />
               <span className="text-sm font-semibold tracking-tight">FinderX</span>
               <span className="text-xs font-mono text-neutral-500">com.finderx.app</span>
             </div>
@@ -305,7 +316,7 @@ export default function App() {
               className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-[#007AFF] hover:bg-[#0066D6] text-white text-xs font-semibold shadow-sm transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Download GitHub ZIP (356 KB)</span>
+              <span>Download GitHub ZIP (1.0 MB)</span>
             </a>
           </div>
         </header>

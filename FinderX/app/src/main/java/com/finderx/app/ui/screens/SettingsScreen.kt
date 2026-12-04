@@ -274,12 +274,24 @@ fun SettingsScreen(
                     }
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
-                Text("FinderX v1.0.0", fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Open, privacy-first Android file manager. Zero ads, zero analytics, zero trackers.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = finderColors.secondaryText
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    androidx.compose.foundation.Image(
+                        painter = androidx.compose.ui.res.painterResource(com.finderx.app.R.drawable.app_icon),
+                        contentDescription = "FinderX Logo",
+                        modifier = Modifier.size(42.dp)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("FinderX v1.0.0", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Open, privacy-first Android file manager. Zero ads, zero analytics, zero trackers.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = finderColors.secondaryText
+                        )
+                    }
+                }
             }
         }
     }
