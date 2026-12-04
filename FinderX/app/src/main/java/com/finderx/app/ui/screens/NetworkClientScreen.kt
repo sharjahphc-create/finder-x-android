@@ -35,6 +35,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -74,13 +75,22 @@ fun NetworkClientScreen(
     onConnectCloudProvider: (CloudProviderType) -> Unit,
     onBrowseCloudAccount: (CloudAccount) -> Unit,
     onDisconnectCloudAccount: (CloudAccount) -> Unit,
-    onMessage: (String) -> Unit
+    onMessage: (String) -> Unit,
+    openAddDialogRequest: Boolean = false,
+    onAddDialogRequestConsumed: () -> Unit = {}
 ) {
     val finderColors = LocalFinderColors.current
     val scope = rememberCoroutineScope()
     val servers by credentialStore.servers.collectAsState()
     var showAddDialog by remember { mutableStateOf(false) }
     val btnShape = RoundedCornerShape(8.dp)
+
+    LaunchedEffect(openAddDialogRequest) {
+        if (openAddDialogRequest) {
+            showAddDialog = true
+            onAddDialogRequestConsumed()
+        }
+    }
 
     Column(
         modifier = Modifier

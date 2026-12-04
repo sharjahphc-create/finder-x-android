@@ -10,6 +10,7 @@ import com.finderx.app.data.model.TagColor
 import com.finderx.app.data.model.ViewMode
 import com.finderx.app.data.network.ReceivedApkEvent
 import com.finderx.app.data.tools.ApkSafetyReport
+import java.io.File
 import java.util.UUID
 
 enum class PaneId { LEFT, RIGHT }
@@ -48,7 +49,94 @@ data class PaneState(
     val activeTab: BrowserTab get() = tabs.getOrElse(activeTabIndex) { tabs.first() }
     val selectedItems: List<FileItem> get() = items.filter { it.path in selectedPaths }
     val displayedItems: List<FileItem> get() = if (filterText.isBlank()) items else items.filter { it.name.contains(filterText.trim(), true) }
+    val isSelectionMode: Boolean get() = selectedPaths.isNotEmpty()
+
+    fun toggleSelection(path: String): PaneState =
+        copy(selectedPaths = if (path in selectedPaths) selectedPaths - path else selectedPaths + path)
+
+    fun selectAll(): PaneState =
+        copy(selectedPaths = displayedItems.map(FileItem::path).toSet())
+
+    fun invertSelection(): PaneState {
+        val visiblePaths = displayedItems.map(FileItem::path).toSet()
+        return copy(selectedPaths = visiblePaths - selectedPaths)
+    }
+
+    fun clearSelection(): PaneState =
+        if (selectedPaths.isEmpty()) this else copy(selectedPaths = emptySet())
+
+    fun replaceActiveTabClearingSelection(updatedTab: BrowserTab): PaneState {
+        val nextTabs = tabs.toMutableList()
+        if (activeTabIndex in nextTabs.indices) {
+            nextTabs[activeTabIndex] = updatedTab
+        }
+        return copy(tabs = nextTabs, selectedPaths = emptySet())
+    }
 }
+
+object PaneSelectionLogic {
+    fun normalizeDirPath(path: String): String {
+        val trimmed = path.trim().trimEnd('/').ifEmpty { "/" }
+        return when {
+            trimmed == "/sdcard" -> "/storage/emulated/0"
+            trimmed.startsWith("/sdcard/") -> "/storage/emulated/0/" + trimmed.removePrefix("/sdcard/")
+            trimmed == "/mnt/sdcard" -> "/storage/emulated/0"
+            trimmed.startsWith("/mnt/sdcard/") -> "/storage/emulated/0/" + trimmed.removePrefix("/mnt/sdcard/")
+            else -> trimmed
+        }
+    }
+
+    private fun canonicalOrNormalizedDirPath(path: String): String {
+        val norm = normalizeDirPath(path)
+        if (norm.startsWith("content://") || norm.startsWith("cloud://") || norm.contains("!/")) {
+            return norm
+        }
+        return runCatching {
+            val f = File(norm)
+            if (f.exists()) normalizeDirPath(f.canonicalPath) else norm
+        }.getOrDefault(norm)
+    }
+
+    fun parentDirOf(path: String): String {
+        val cleaned = normalizeDirPath(path)
+        val idx = cleaned.lastIndexOf('/')
+        return if (idx <= 0) "/" else cleaned.substring(0, idx)
+    }
+
+    fun isSameFolderDrop(sourcePaths: List<String>, targetDirPath: String): Boolean {
+        if (sourcePaths.isEmpty()) return true
+        val normTarget = normalizeDirPath(targetDirPath)
+        val canonTarget = canonicalOrNormalizedDirPath(targetDirPath)
+        return sourcePaths.all { src ->
+            val normSrc = normalizeDirPath(src)
+            val normParent = parentDirOf(normSrc)
+            val canonSrc = canonicalOrNormalizedDirPath(src)
+            val canonParent = parentDirOf(canonSrc)
+            normSrc == normTarget ||
+                normParent == normTarget ||
+                canonSrc == canonTarget ||
+                canonParent == canonTarget
+        }
+    }
+
+    fun isSamePaneOrSameFolderDrop(
+        sourcePaneName: String?,
+        targetPaneName: String,
+        sourcePaths: List<String>,
+        targetDirPath: String,
+        dualPaneEnabled: Boolean = true
+    ): Boolean {
+        if (!dualPaneEnabled) return true
+        if (!sourcePaneName.isNullOrBlank() && sourcePaneName == targetPaneName) return true
+        return isSameFolderDrop(sourcePaths, targetDirPath)
+    }
+}
+
+data class PendingDropRequest(
+    val sourcePaths: List<String>,
+    val targetDirPath: String,
+    val targetTitle: String
+)
 
 data class ClipboardState(val items: List<FileItem>, val isCut: Boolean)
 enum class ViewerType { AUTO, HTML, CODE_EDITOR, IMAGE, MEDIA, PDF, MARKDOWN, HEX }
@@ -86,3 +174,4 @@ data class ReceivedApkReviewState(
     val isPairedSender: Boolean = false,
     val isSenderTrusted: Boolean = false
 )
+

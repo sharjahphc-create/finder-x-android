@@ -39,6 +39,7 @@ class SettingsRepository(private val context: Context) {
         val SORT_FIELD = stringPreferencesKey("sort_field")
         val SORT_ORDER = stringPreferencesKey("sort_order")
         val SHOW_HIDDEN = booleanPreferencesKey("show_hidden")
+        val SHOW_SELECTION_CHECKBOXES = booleanPreferencesKey("show_selection_checkboxes")
         val CONFIRM_DELETE = booleanPreferencesKey("confirm_delete")
         val USE_RECYCLE_BIN = booleanPreferencesKey("use_recycle_bin")
         val RECYCLE_RETENTION_DAYS = intPreferencesKey("recycle_retention_days")
@@ -94,6 +95,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.SORT_FIELD] = updated.defaultSortField.name
             prefs[Keys.SORT_ORDER] = updated.defaultSortOrder.name
             prefs[Keys.SHOW_HIDDEN] = updated.showHiddenFiles
+            prefs[Keys.SHOW_SELECTION_CHECKBOXES] = updated.showSelectionCheckboxes
             prefs[Keys.CONFIRM_DELETE] = updated.confirmBeforeDelete
             prefs[Keys.USE_RECYCLE_BIN] = updated.useRecycleBin
             prefs[Keys.RECYCLE_RETENTION_DAYS] = updated.recycleBinRetentionDays
@@ -164,6 +166,7 @@ class SettingsRepository(private val context: Context) {
         defaultSortField = runCatching { SortField.valueOf(prefs[Keys.SORT_FIELD] ?: SortField.NAME.name) }.getOrDefault(SortField.NAME),
         defaultSortOrder = runCatching { SortOrder.valueOf(prefs[Keys.SORT_ORDER] ?: SortOrder.ASCENDING.name) }.getOrDefault(SortOrder.ASCENDING),
         showHiddenFiles = prefs[Keys.SHOW_HIDDEN] ?: false,
+        showSelectionCheckboxes = prefs[Keys.SHOW_SELECTION_CHECKBOXES] ?: true,
         confirmBeforeDelete = prefs[Keys.CONFIRM_DELETE] ?: true,
         useRecycleBin = prefs[Keys.USE_RECYCLE_BIN] ?: true,
         recycleBinRetentionDays = prefs[Keys.RECYCLE_RETENTION_DAYS] ?: 30,

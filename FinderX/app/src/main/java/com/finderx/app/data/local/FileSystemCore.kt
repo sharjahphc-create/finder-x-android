@@ -169,18 +169,15 @@ object FileSystemCore {
                 ConflictResolution.KEEP_BOTH -> target = resolveUniqueFile(destDir, source.name)
             }
         } else if (target.canonicalPath == source.canonicalPath) {
-            if (isMove) {
-                return TransferOutcome(
-                    sourcePath = source.absolutePath,
-                    targetPath = target.absolutePath,
-                    isDirectory = wasDirectory,
-                    size = 0L,
-                    lastModified = 0L,
-                    skipped = true,
-                    replacedExisting = false
-                )
-            }
-            target = resolveUniqueFile(destDir, source.name)
+            return TransferOutcome(
+                sourcePath = source.absolutePath,
+                targetPath = target.absolutePath,
+                isDirectory = wasDirectory,
+                size = 0L,
+                lastModified = 0L,
+                skipped = true,
+                replacedExisting = false
+            )
         }
 
         if (isMove && source.renameTo(target)) {

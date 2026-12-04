@@ -168,6 +168,7 @@ fun SettingsScreen(
                 if (!isTv) {
                     SettingsToggle("Start in Dual-Pane Mode", settings.dualPaneDefault) { v -> onUpdateSettings { it.copy(dualPaneDefault = v) } }
                 }
+                SettingsToggle("Show selection checkboxes", settings.showSelectionCheckboxes) { v -> onUpdateSettings { it.copy(showSelectionCheckboxes = v) } }
                 SettingsToggle("Show Hidden Files (dotfiles)", settings.showHiddenFiles) { v -> onUpdateSettings { it.copy(showHiddenFiles = v) } }
                 SettingsToggle("Confirm Before Delete", settings.confirmBeforeDelete) { v -> onUpdateSettings { it.copy(confirmBeforeDelete = v) } }
                 SettingsToggle("Use Recycle Bin", settings.useRecycleBin) { v -> onUpdateSettings { it.copy(useRecycleBin = v) } }

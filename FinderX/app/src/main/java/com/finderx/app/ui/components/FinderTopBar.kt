@@ -17,19 +17,35 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.Flip
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.RemoveRedEye
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Splitscreen
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.ViewColumn
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material.icons.outlined.WifiTethering
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -56,6 +72,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.finderx.app.data.local.UndoState
+import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.SortField
 import com.finderx.app.data.model.SortOrder
 import com.finderx.app.data.model.ViewMode
@@ -73,6 +90,23 @@ fun FinderTopBar(
     viewMode: ViewMode, dualPaneEnabled: Boolean, showHiddenFiles: Boolean, hasClipboard: Boolean,
     sortField: SortField, sortOrder: SortOrder, folderIconScale: Float = 1.0f,
     undoState: UndoState = UndoState(),
+    selectedItems: List<FileItem> = emptyList(),
+    onClearSelection: () -> Unit = {},
+    onSelectAll: () -> Unit = {},
+    onInvertSelection: () -> Unit = {},
+    onCopySelected: () -> Unit = {},
+    onCutSelected: () -> Unit = {},
+    onDeleteSelected: () -> Unit = {},
+    onShareSelected: (List<FileItem>) -> Unit = {},
+    onCompressSelected: (List<FileItem>) -> Unit = {},
+    onRenameSingle: (FileItem) -> Unit = {},
+    onBatchRenameSelected: (List<FileItem>) -> Unit = {},
+    onPropertiesSingle: (FileItem) -> Unit = {},
+    onQuickLookSingle: (FileItem) -> Unit = {},
+    onOpenWithSingle: (FileItem) -> Unit = {},
+    onWifiShareSelected: (List<FileItem>) -> Unit = {},
+    onCopyToOtherPane: () -> Unit = {},
+    onMoveToOtherPane: () -> Unit = {},
     onUndo: () -> Unit = {},
     onRedo: () -> Unit = {},
     onToggleSidebar: () -> Unit,
@@ -87,7 +121,222 @@ fun FinderTopBar(
     val tvFocusController = LocalTvFocusController.current
     var showOverflow by remember { mutableStateOf(false) }
     var showEditMenu by remember { mutableStateOf(false) }
+    var showSelectionOverflow by remember { mutableStateOf(false) }
     var focusedKey by remember { mutableStateOf<String?>(null) }
+
+    val btnSize = if (isTv) 44.dp else 34.dp
+    val navBtnSize = if (isTv) 44.dp else 32.dp
+    val btnShape = RoundedCornerShape(10.dp)
+
+    if (selectedItems.isNotEmpty()) {
+        val selIconSize = 19.dp.tvScaled(isTv)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(finderColors.selectionTint)
+                .onPreviewKeyEvent { keyEvent ->
+                    if (isTv && keyEvent.type == KeyEventType.KeyDown && tvFocusController != null) {
+                        when (keyEvent.nativeKeyEvent.keyCode) {
+                            KeyEvent.KEYCODE_DPAD_DOWN -> tvFocusController.requestAreaFocus(TvFocusArea.CONTENT)
+                            KeyEvent.KEYCODE_DPAD_LEFT -> {
+                                if (focusedKey == "tb_sel_close") {
+                                    tvFocusController.requestAreaFocus(TvFocusArea.SIDEBAR)
+                                } else false
+                            }
+                            else -> false
+                        }
+                    } else false
+                }
+                .padding(horizontal = if (isTv) 16.dp else 10.dp, vertical = if (isTv) 10.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (isTv) 8.dp else 4.dp)
+        ) {
+            IconButton(
+                onClick = onClearSelection,
+                modifier = Modifier
+                    .size(btnSize)
+                    .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_sel_close")
+                    .onFocusChanged { if (it.isFocused) focusedKey = "tb_sel_close" }
+            ) {
+                Icon(Icons.Outlined.Close, "Clear selection", modifier = Modifier.size(selIconSize))
+            }
+
+            Text(
+                text = "${selectedItems.size} selected",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
+            )
+
+            IconButton(
+                onClick = onSelectAll,
+                modifier = Modifier
+                    .size(btnSize)
+                    .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_sel_all")
+                    .onFocusChanged { if (it.isFocused) focusedKey = "tb_sel_all" }
+            ) {
+                Icon(Icons.Outlined.SelectAll, "Select all", modifier = Modifier.size(selIconSize))
+            }
+
+            IconButton(
+                onClick = onInvertSelection,
+                modifier = Modifier
+                    .size(btnSize)
+                    .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_sel_invert")
+                    .onFocusChanged { if (it.isFocused) focusedKey = "tb_sel_invert" }
+            ) {
+                Icon(Icons.Outlined.Flip, "Invert selection", modifier = Modifier.size(selIconSize))
+            }
+
+            IconButton(
+                onClick = onCopySelected,
+                modifier = Modifier
+                    .size(btnSize)
+                    .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_sel_copy")
+                    .onFocusChanged { if (it.isFocused) focusedKey = "tb_sel_copy" }
+            ) {
+                Icon(Icons.Outlined.ContentCopy, "Copy", modifier = Modifier.size(selIconSize))
+            }
+
+            IconButton(
+                onClick = onCutSelected,
+                modifier = Modifier
+                    .size(btnSize)
+                    .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_sel_cut")
+                    .onFocusChanged { if (it.isFocused) focusedKey = "tb_sel_cut" }
+            ) {
+                Icon(Icons.Outlined.ContentCut, "Cut / Move", modifier = Modifier.size(selIconSize))
+            }
+
+            IconButton(
+                onClick = onDeleteSelected,
+                modifier = Modifier
+                    .size(btnSize)
+                    .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_sel_delete")
+                    .onFocusChanged { if (it.isFocused) focusedKey = "tb_sel_delete" }
+            ) {
+                Icon(Icons.Outlined.DeleteOutline, "Delete", tint = Color(0xFFFF3B30), modifier = Modifier.size(selIconSize))
+            }
+
+            IconButton(
+                onClick = { onShareSelected(selectedItems) },
+                modifier = Modifier
+                    .size(btnSize)
+                    .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_sel_share")
+                    .onFocusChanged { if (it.isFocused) focusedKey = "tb_sel_share" }
+            ) {
+                Icon(Icons.Outlined.Share, "Share", modifier = Modifier.size(selIconSize))
+            }
+
+            IconButton(
+                onClick = { onCompressSelected(selectedItems) },
+                modifier = Modifier
+                    .size(btnSize)
+                    .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_sel_compress")
+                    .onFocusChanged { if (it.isFocused) focusedKey = "tb_sel_compress" }
+            ) {
+                Icon(Icons.Outlined.Archive, "Compress", modifier = Modifier.size(selIconSize))
+            }
+
+            Box {
+                IconButton(
+                    onClick = { showSelectionOverflow = true },
+                    modifier = Modifier
+                        .size(btnSize)
+                        .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_sel_more")
+                        .onFocusChanged { if (it.isFocused) focusedKey = "tb_sel_more" }
+                ) {
+                    Icon(Icons.Outlined.MoreHoriz, "More selection actions", modifier = Modifier.size(selIconSize))
+                }
+                DropdownMenu(
+                    expanded = showSelectionOverflow,
+                    onDismissRequest = { showSelectionOverflow = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Select All") },
+                        leadingIcon = { Icon(Icons.Outlined.SelectAll, null) },
+                        onClick = { showSelectionOverflow = false; onSelectAll() },
+                        modifier = Modifier.tvDialogInitialFocus().tvFocusRing(RoundedCornerShape(6.dp))
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Invert Selection") },
+                        leadingIcon = { Icon(Icons.Outlined.Flip, null) },
+                        onClick = { showSelectionOverflow = false; onInvertSelection() },
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
+                    )
+                    HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
+                    if (dualPaneEnabled) {
+                        DropdownMenuItem(
+                            text = { Text("Copy to Other Pane") },
+                            leadingIcon = { Icon(Icons.Outlined.SwapHoriz, null) },
+                            onClick = { showSelectionOverflow = false; onCopyToOtherPane() },
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Move to Other Pane") },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) },
+                            onClick = { showSelectionOverflow = false; onMoveToOtherPane() },
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
+                        )
+                        HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
+                    }
+                    if (selectedItems.size == 1) {
+                        val single = selectedItems.first()
+                        DropdownMenuItem(
+                            text = { Text("Rename") },
+                            leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) },
+                            onClick = { showSelectionOverflow = false; onRenameSingle(single) },
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Quick Look") },
+                            leadingIcon = { Icon(Icons.Outlined.RemoveRedEye, null) },
+                            onClick = { showSelectionOverflow = false; onQuickLookSingle(single) },
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
+                        )
+                        if (!single.isDirectory) {
+                            DropdownMenuItem(
+                                text = { Text("Open With...") },
+                                leadingIcon = { Icon(Icons.Outlined.OpenInNew, null) },
+                                onClick = { showSelectionOverflow = false; onOpenWithSingle(single) },
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Get Info / Checksums") },
+                            leadingIcon = { Icon(Icons.Outlined.Info, null) },
+                            onClick = { showSelectionOverflow = false; onPropertiesSingle(single) },
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
+                        )
+                    } else {
+                        DropdownMenuItem(
+                            text = { Text("Batch Rename...") },
+                            leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) },
+                            onClick = { showSelectionOverflow = false; onBatchRenameSelected(selectedItems) },
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Send via Wi-Fi Share") },
+                        leadingIcon = { Icon(Icons.Outlined.WifiTethering, null) },
+                        onClick = { showSelectionOverflow = false; onWifiShareSelected(selectedItems) },
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
+                    )
+                    HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
+                    DropdownMenuItem(
+                        text = { Text("Clear Selection") },
+                        leadingIcon = { Icon(Icons.Outlined.Close, null) },
+                        onClick = { showSelectionOverflow = false; onClearSelection() },
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
+                    )
+                }
+            }
+        }
+        return
+    }
 
     val leftmostKey = when {
         showMenuButton -> "tb_menu"
@@ -95,10 +344,6 @@ fun FinderTopBar(
         canGoForward -> "tb_forward"
         else -> "tb_edit"
     }
-
-    val btnSize = if (isTv) 44.dp else 34.dp
-    val navBtnSize = if (isTv) 44.dp else 32.dp
-    val btnShape = RoundedCornerShape(10.dp)
 
     Row(
         modifier = Modifier

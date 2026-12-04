@@ -141,6 +141,12 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     private val _incomingFileRequest = MutableStateFlow<IncomingFileRequest?>(null)
     val incomingFileRequest: StateFlow<IncomingFileRequest?> = _incomingFileRequest.asStateFlow()
 
+    private val _pendingNewConnection = MutableStateFlow(false)
+    val pendingNewConnection: StateFlow<Boolean> = _pendingNewConnection.asStateFlow()
+
+    private val _pendingDropRequest = MutableStateFlow<PendingDropRequest?>(null)
+    val pendingDropRequest: StateFlow<PendingDropRequest?> = _pendingDropRequest.asStateFlow()
+
     init {
         FileOperationService.onOperationFinishedCallback = { refreshAllPanes() }
         FileOperationService.onTransferCompletedCallback = { isMove, outcomes ->
@@ -202,8 +208,16 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
 
     fun selectSection(section: AppSection) {
         if (section != AppSection.WIFI_SHARE) _wifiSharePreferReceive.value = false
+        if (section != AppSection.NETWORK) _pendingNewConnection.value = false
         _currentSection.value = section
         if (section == AppSection.RECENTS) loadRecents()
+    }
+    fun requestNewConnection() {
+        _pendingNewConnection.value = true
+        _currentSection.value = AppSection.NETWORK
+    }
+    fun consumeNewConnectionRequest() {
+        _pendingNewConnection.value = false
     }
     fun openPrimaryStorage() { navigateActivePane(primaryRoot) }
     fun openDownloadsFolder() {
@@ -223,7 +237,12 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         }
     }
     fun toggleDualPane() { val next = !_dualPaneEnabled.value; _dualPaneEnabled.value = next; if (next) loadPane(PaneId.RIGHT) }
-    fun setActivePane(paneId: PaneId) { _activePaneId.value = paneId }
+    fun setActivePane(paneId: PaneId) {
+        if (_activePaneId.value != paneId) {
+            clearSelection(otherPane(paneId))
+        }
+        _activePaneId.value = paneId
+    }
     private fun paneMutable(paneId: PaneId) = if (paneId == PaneId.LEFT) _leftPane else _rightPane
     fun otherPane(paneId: PaneId) = if (paneId == PaneId.LEFT) PaneId.RIGHT else PaneId.LEFT
     fun refreshVolumes() {
@@ -522,7 +541,7 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     }
 
     fun onItemClicked(paneId: PaneId, item: FileItem) {
-        _activePaneId.value = paneId
+        setActivePane(paneId)
         val state = paneMutable(paneId).value
         if (state.selectedPaths.isNotEmpty()) { toggleSelection(paneId, item.path); return }
         val tab = state.activeTab
@@ -1040,9 +1059,19 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         }
     }
     fun dismissProperties() { _properties.value = null }
-    fun toggleSelection(paneId: PaneId, path: String) { paneMutable(paneId).update { s -> s.copy(selectedPaths = if (path in s.selectedPaths) s.selectedPaths - path else s.selectedPaths + path) } }
-    fun selectAll(paneId: PaneId) { paneMutable(paneId).update { s -> s.copy(selectedPaths = s.displayedItems.map(FileItem::path).toSet()) } }
-    fun clearSelection(paneId: PaneId) { paneMutable(paneId).update { it.copy(selectedPaths = emptySet()) } }
+    fun toggleSelection(paneId: PaneId, path: String) {
+        setActivePane(paneId)
+        paneMutable(paneId).update { s -> s.toggleSelection(path) }
+    }
+    fun selectAll(paneId: PaneId) {
+        setActivePane(paneId)
+        paneMutable(paneId).update { s -> s.selectAll() }
+    }
+    fun invertSelection(paneId: PaneId) {
+        setActivePane(paneId)
+        paneMutable(paneId).update { s -> s.invertSelection() }
+    }
+    fun clearSelection(paneId: PaneId) { paneMutable(paneId).update { it.clearSelection() } }
     fun setViewMode(paneId: PaneId, mode: ViewMode) { paneMutable(paneId).update { it.copy(viewMode = mode) } }
     fun setSort(paneId: PaneId, field: SortField, order: SortOrder) { paneMutable(paneId).update { s -> s.copy(sortField = field, sortOrder = order, items = container.fileSystemRepository.sortItems(s.items, field, order)) } }
     fun runSearch(paneId: PaneId, query: SearchQuery) {
@@ -1060,7 +1089,14 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
             showMessage("Direct paste requires a local or cloud folder")
             return
         }
-        FileOperationService.startItemTransfer(container.appContext, clip.items, dest, clip.isCut)
+        val validItems = clip.items.filterNot { item ->
+            PaneSelectionLogic.isSameFolderDrop(listOf(item.path), dest)
+        }
+        if (validItems.isEmpty()) {
+            showMessage("Items are already in this folder")
+            return
+        }
+        FileOperationService.startItemTransfer(container.appContext, validItems, dest, clip.isCut)
         if (clip.isCut) _clipboard.value = null
         clearSelection(PaneId.LEFT); clearSelection(PaneId.RIGHT)
     }
@@ -1073,15 +1109,59 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
             showMessage("Target pane must be a local or cloud folder")
             return
         }
-        FileOperationService.startItemTransfer(container.appContext, sel, targetPath, isMove)
+        val validItems = sel.filterNot { item ->
+            PaneSelectionLogic.isSameFolderDrop(listOf(item.path), targetPath)
+        }
+        if (validItems.isEmpty()) {
+            showMessage("Target pane is open to the same folder")
+            return
+        }
+        FileOperationService.startItemTransfer(container.appContext, validItems, targetPath, isMove)
         clearSelection(sourcePane)
+    }
+    fun requestDropPaths(sourcePaths: List<String>, targetPaneId: PaneId) {
+        if (!_dualPaneEnabled.value) return
+        val targetTab = paneMutable(targetPaneId).value.activeTab
+        val targetDirPath = targetTab.path
+        val distinctSources = sourcePaths.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (distinctSources.isEmpty()) return
+        if (PaneSelectionLogic.isSameFolderDrop(distinctSources, targetDirPath)) {
+            return
+        }
+        if (targetDirPath.startsWith("content://") || targetDirPath.contains("!/") || targetTab.remoteServer != null) {
+            showMessage("Target pane must be a local or cloud folder")
+            return
+        }
+        val filteredSources = distinctSources.filterNot { src ->
+            PaneSelectionLogic.isSameFolderDrop(listOf(src), targetDirPath)
+        }
+        if (filteredSources.isEmpty()) return
+        _pendingDropRequest.value = PendingDropRequest(
+            sourcePaths = filteredSources,
+            targetDirPath = targetDirPath,
+            targetTitle = targetTab.title
+        )
+    }
+    fun confirmPendingDrop(isMove: Boolean) {
+        val req = _pendingDropRequest.value ?: return
+        _pendingDropRequest.value = null
+        transferPathsToPath(req.sourcePaths, req.targetDirPath, isMove)
+        clearSelection(PaneId.LEFT)
+        clearSelection(PaneId.RIGHT)
+    }
+    fun dismissPendingDrop() {
+        _pendingDropRequest.value = null
     }
     fun transferPathsToPath(sourcePaths: List<String>, targetDirPath: String, isMove: Boolean) {
         if (sourcePaths.isEmpty() || targetDirPath.startsWith("content://") || targetDirPath.contains("!/")) {
             showMessage("Target pane must be a local or cloud folder")
             return
         }
-        FileOperationService.startTransfer(container.appContext, sourcePaths, targetDirPath, isMove)
+        val filteredSources = sourcePaths.filterNot { src ->
+            PaneSelectionLogic.isSameFolderDrop(listOf(src), targetDirPath)
+        }
+        if (filteredSources.isEmpty()) return
+        FileOperationService.startTransfer(container.appContext, filteredSources, targetDirPath, isMove)
     }
     fun createFolder(paneId: PaneId, name: String) {
         val tab = paneMutable(paneId).value.activeTab
@@ -1584,7 +1664,7 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     }
 
     private fun replaceActiveTab(paneId: PaneId, updatedTab: BrowserTab) {
-        paneMutable(paneId).update { s -> val next = s.tabs.toMutableList(); next[s.activeTabIndex] = updatedTab; s.copy(tabs = next, selectedPaths = emptySet()) }
+        paneMutable(paneId).update { s -> s.replaceActiveTabClearingSelection(updatedTab) }
     }
     private fun persistLastPath(paneId: PaneId, path: String) {
         viewModelScope.launch { container.settingsRepository.updateSettings { s -> if (paneId == PaneId.LEFT) s.copy(lastLeftPanePath = path) else s.copy(lastRightPanePath = path) } }

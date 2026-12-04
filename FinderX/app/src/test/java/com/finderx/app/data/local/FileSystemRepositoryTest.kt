@@ -140,7 +140,7 @@ class FileSystemRepositoryTest {
         assertTrue(sameMove.skipped)
         assertTrue(src.exists())
 
-        // Copying a file into its own folder automatically makes a unique copy
+        // Copying a file into its own folder is also safely skipped (never auto-duplicates)
         val sameCopy = FileSystemCore.copyOrMoveLocal(
             source = src,
             destDir = workDir,
@@ -150,8 +150,8 @@ class FileSystemRepositoryTest {
             isCancelled = { false },
             waitWhilePaused = {}
         )
-        assertFalse(sameCopy.skipped)
-        assertEquals("notes (1).txt", File(sameCopy.targetPath).name)
+        assertTrue(sameCopy.skipped)
+        assertFalse(File(workDir, "notes (1).txt").exists())
     }
 
     @Test

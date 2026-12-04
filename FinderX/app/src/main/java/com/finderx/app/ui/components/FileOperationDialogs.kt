@@ -59,12 +59,16 @@ private val dialogControlShape = RoundedCornerShape(8.dp)
 
 @Composable
 fun CreateItemDialog(
+    initialIsFolder: Boolean = true,
+    allowCreateFile: Boolean = true,
     onDismiss: () -> Unit,
     onCreateFolder: (String) -> Unit,
     onCreateFile: (String) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
-    var isFolder by remember { mutableStateOf(true) }
+    var isFolder by remember(initialIsFolder, allowCreateFile) {
+        mutableStateOf(if (!allowCreateFile) true else initialIsFolder)
+    }
 
     val submit = {
         val trimmed = name.trim()
@@ -76,7 +80,7 @@ fun CreateItemDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Create New") },
+        title = { Text(if (isFolder) "New folder" else "New file") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -86,12 +90,14 @@ fun CreateItemDialog(
                         label = { Text("Folder") },
                         modifier = Modifier.tvFocusRing(dialogControlShape)
                     )
-                    FilterChip(
-                        selected = !isFolder,
-                        onClick = { isFolder = false },
-                        label = { Text("Empty File") },
-                        modifier = Modifier.tvFocusRing(dialogControlShape)
-                    )
+                    if (allowCreateFile) {
+                        FilterChip(
+                            selected = !isFolder,
+                            onClick = { isFolder = false },
+                            label = { Text("File") },
+                            modifier = Modifier.tvFocusRing(dialogControlShape)
+                        )
+                    }
                 }
                 OutlinedTextField(
                     value = name,
@@ -116,6 +122,60 @@ fun CreateItemDialog(
         }
     )
 }
+
+@Composable
+fun DropConfirmationDialog(
+    itemCount: Int,
+    targetFolderTitle: String,
+    targetFolderPath: String,
+    onCopy: () -> Unit,
+    onMove: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val label = if (itemCount == 1) "Copy 1 item here?" else "Copy $itemCount items here?"
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(label) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "Destination: $targetFolderTitle",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium
+                )
+                Text(
+                    targetFolderPath,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = { onMove(); onDismiss() },
+                    modifier = Modifier.tvFocusRing(dialogControlShape)
+                ) {
+                    Text("Move")
+                }
+                Button(
+                    onClick = { onCopy(); onDismiss() },
+                    modifier = Modifier.tvDialogInitialFocus().tvFocusRing(dialogControlShape)
+                ) {
+                    Text("Copy")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(dialogControlShape)) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
 
 @Composable
 fun RenameDialog(

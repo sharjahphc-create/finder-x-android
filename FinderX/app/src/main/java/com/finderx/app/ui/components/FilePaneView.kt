@@ -2,11 +2,6 @@ package com.finderx.app.ui.components
 
 import android.content.ClipData
 import android.content.ClipDescription
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,7 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.draganddrop.dragAndDropSource
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +23,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -38,16 +32,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.ContentCut
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DragIndicator
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Info
@@ -57,9 +49,10 @@ import androidx.compose.material.icons.outlined.RemoveRedEye
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Shortcut
-import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.WifiTethering
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -74,6 +67,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,6 +83,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,6 +100,7 @@ import com.finderx.app.data.model.TagColor
 import com.finderx.app.data.model.ViewMode
 import com.finderx.app.data.model.formatFileSize
 import com.finderx.app.ui.icons.FinderItemIcon
+import com.finderx.app.ui.state.PaneSelectionLogic
 import com.finderx.app.ui.state.PaneState
 import com.finderx.app.ui.state.ViewerType
 import com.finderx.app.ui.theme.LocalFinderColors
@@ -124,6 +123,7 @@ fun FilePaneView(
     isActive: Boolean,
     dualPaneEnabled: Boolean,
     showHiddenFiles: Boolean,
+    showSelectionCheckboxes: Boolean = true,
     folderIconScale: Float = 1.0f,
     onActivate: () -> Unit,
     onSelectTab: (Int) -> Unit,
@@ -133,15 +133,10 @@ fun FilePaneView(
     onClearSearch: () -> Unit,
     onItemClick: (FileItem) -> Unit,
     onToggleSelect: (String) -> Unit,
-    onSelectAll: () -> Unit,
-    onClearSelection: () -> Unit,
     onQuickLook: (FileItem) -> Unit,
     onProperties: (FileItem) -> Unit,
-    onCopySelected: () -> Unit,
-    onCutSelected: () -> Unit,
     onDeleteSelected: () -> Unit,
     onRenameSingle: (FileItem) -> Unit,
-    onBatchRename: (List<FileItem>) -> Unit,
     onCompressSelected: (List<FileItem>) -> Unit,
     onExtractArchive: (FileItem, Boolean) -> Unit,
     onShareItems: (List<FileItem>) -> Unit,
@@ -151,9 +146,7 @@ fun FilePaneView(
     onOpenAs: (FileItem, ViewerType) -> Unit,
     onCreateShortcut: (FileItem) -> Unit,
     onSetTag: (FileItem, TagColor?) -> Unit,
-    onCopyToOtherPane: () -> Unit,
-    onMoveToOtherPane: () -> Unit,
-    onDropPathsHere: (List<String>, Boolean) -> Unit,
+    onDropPathsHere: (List<String>) -> Unit,
     onListDirectorySync: suspend (String) -> List<FileItem>,
     modifier: Modifier = Modifier
 ) {
@@ -164,11 +157,17 @@ fun FilePaneView(
 
     val effectiveScale = if (isTv) folderIconScale * TvDimensions.ICON_SCALE else folderIconScale
     val paneKeyPrefix = pane.paneId.name
+    val isSelectionMode = pane.selectedPaths.isNotEmpty()
+    val showCheckboxesInPane = showSelectionCheckboxes || isSelectionMode
+    val currentSelectedPaths by rememberUpdatedState(pane.selectedPaths)
+    val currentTargetDir by rememberUpdatedState(pane.activeTab.path)
+    val currentDualPaneEnabled by rememberUpdatedState(dualPaneEnabled)
+    val latestOnDropPathsHere by rememberUpdatedState(onDropPathsHere)
 
-    val dropTarget = remember(pane.activeTab.path) {
+    val dropTarget = remember(pane.paneId) {
         object : DragAndDropTarget {
             override fun onEntered(event: DragAndDropEvent) {
-                isDragHovering = true
+                if (currentDualPaneEnabled) isDragHovering = true
             }
 
             override fun onExited(event: DragAndDropEvent) {
@@ -181,32 +180,45 @@ fun FilePaneView(
 
             override fun onDrop(event: DragAndDropEvent): Boolean {
                 isDragHovering = false
+                if (!currentDualPaneEnabled) return false
                 val clip = event.toAndroidDragEvent().clipData ?: return false
                 if (clip.itemCount == 0) return false
+                val label = clip.description?.label?.toString().orEmpty()
+                val sourcePaneName = label.substringAfter("finderx_paths:", "")
                 val raw = clip.getItemAt(0).text?.toString().orEmpty()
-                val paths = raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+                val paths = raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
                 if (paths.isEmpty()) return false
-                onDropPathsHere(paths, false)
+                if (PaneSelectionLogic.isSamePaneOrSameFolderDrop(
+                        sourcePaneName = sourcePaneName,
+                        targetPaneName = paneKeyPrefix,
+                        sourcePaths = paths,
+                        targetDirPath = currentTargetDir,
+                        dualPaneEnabled = currentDualPaneEnabled
+                    )
+                ) {
+                    return false
+                }
+                latestOnDropPathsHere(paths)
                 return true
             }
         }
     }
 
     val borderColor = when {
-        isDragHovering -> MaterialTheme.colorScheme.primary
+        isDragHovering && dualPaneEnabled -> MaterialTheme.colorScheme.primary
         dualPaneEnabled && isActive -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
         else -> finderColors.hairline
     }
 
-    val paneInteractionModifier = if (isTv) {
-        Modifier.onFocusChanged { if (it.hasFocus) onActivate() }
-    } else {
-        Modifier
+    val paneInteractionModifier = when {
+        isTv -> Modifier.onFocusChanged { if (it.hasFocus) onActivate() }
+        dualPaneEnabled -> Modifier
             .dragAndDropTarget(
                 shouldStartDragAndDrop = { event -> event.mimeTypes().contains(ClipDescription.MIMETYPE_TEXT_PLAIN) },
                 target = dropTarget
             )
             .clickable(onClick = onActivate)
+        else -> Modifier.clickable(onClick = onActivate)
     }
 
     Surface(
@@ -346,90 +358,6 @@ fun FilePaneView(
                 }
             }
 
-            // Selection action toolbar
-            AnimatedVisibility(
-                visible = pane.selectedPaths.isNotEmpty(),
-                enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)),
-                exit = fadeOut()
-            ) {
-                val selectedItems = pane.selectedItems
-                val actionBtnSize = if (isTv) 42.dp else 32.dp
-                val actionIconSize = 18.dp.tvScaled(isTv)
-                val actionShape = RoundedCornerShape(8.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(finderColors.selectionTint)
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = if (isTv) 6.dp else 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (isTv) 6.dp else 2.dp)
-                ) {
-                    Text(
-                        "${pane.selectedPaths.size} selected",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 6.dp)
-                    )
-                    IconButton(onClick = onSelectAll, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_all")) {
-                        Icon(Icons.Outlined.SelectAll, "Select all", modifier = Modifier.size(actionIconSize))
-                    }
-                    IconButton(onClick = onCopySelected, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_copy")) {
-                        Icon(Icons.Outlined.ContentCopy, "Copy", modifier = Modifier.size(actionIconSize))
-                    }
-                    IconButton(onClick = onCutSelected, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_cut")) {
-                        Icon(Icons.Outlined.ContentCut, "Cut", modifier = Modifier.size(actionIconSize))
-                    }
-                    if (dualPaneEnabled) {
-                        TextButton(
-                            onClick = onCopyToOtherPane,
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_copy_other")
-                        ) {
-                            Icon(Icons.Outlined.SwapHoriz, null, modifier = Modifier.size(16.dp.tvScaled(isTv)))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Copy to Other", style = MaterialTheme.typography.labelMedium)
-                        }
-                        TextButton(
-                            onClick = onMoveToOtherPane,
-                            contentPadding = PaddingValues(horizontal = 8.dp),
-                            modifier = Modifier.tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_move_other")
-                        ) {
-                            Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null, modifier = Modifier.size(16.dp.tvScaled(isTv)))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Move to Other", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                    IconButton(onClick = { onCompressSelected(selectedItems) }, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_zip")) {
-                        Icon(Icons.Outlined.Archive, "Compress", modifier = Modifier.size(actionIconSize))
-                    }
-                    if (selectedItems.size == 1) {
-                        IconButton(onClick = { onRenameSingle(selectedItems.first()) }, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_ren")) {
-                            Icon(Icons.Outlined.DriveFileRenameOutline, "Rename", modifier = Modifier.size(actionIconSize))
-                        }
-                        IconButton(onClick = { onProperties(selectedItems.first()) }, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_info")) {
-                            Icon(Icons.Outlined.Info, "Properties", modifier = Modifier.size(actionIconSize))
-                        }
-                    } else if (selectedItems.size > 1) {
-                        IconButton(onClick = { onBatchRename(selectedItems) }, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_bren")) {
-                            Icon(Icons.Outlined.DriveFileRenameOutline, "Batch rename", modifier = Modifier.size(actionIconSize))
-                        }
-                    }
-                    IconButton(onClick = { onWifiShareItems(selectedItems) }, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_wifi")) {
-                        Icon(Icons.Outlined.WifiTethering, "Wi-Fi Share", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(actionIconSize))
-                    }
-                    IconButton(onClick = { onShareItems(selectedItems) }, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_share")) {
-                        Icon(Icons.Outlined.Share, "Share", modifier = Modifier.size(actionIconSize))
-                    }
-                    IconButton(onClick = onDeleteSelected, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_del")) {
-                        Icon(Icons.Outlined.DeleteOutline, "Delete", tint = Color(0xFFFF3B30), modifier = Modifier.size(actionIconSize))
-                    }
-                    IconButton(onClick = onClearSelection, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_clear")) {
-                        Icon(Icons.Outlined.Close, "Cancel selection", modifier = Modifier.size(actionIconSize))
-                    }
-                }
-            }
-
             HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
 
             // Main Content Area
@@ -463,9 +391,10 @@ fun FilePaneView(
                     pane.viewMode == ViewMode.ICONS -> {
                         val gridMinSize = (104f * effectiveScale).toInt().coerceIn(74, 220).dp
                         val gridIconDp = (52f * effectiveScale).toInt().coerceIn(34, 120)
+                        val pad = if (isTv) 14.dp else 10.dp
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = gridMinSize),
-                            contentPadding = PaddingValues(if (isTv) 14.dp else 10.dp),
+                            contentPadding = PaddingValues(start = pad, top = pad, end = pad, bottom = 88.dp),
                             verticalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 8.dp),
                             modifier = Modifier.fillMaxSize()
@@ -476,20 +405,28 @@ fun FilePaneView(
                                     paneKeyPrefix = paneKeyPrefix,
                                     item = item,
                                     selected = selected,
+                                    showCheckbox = showCheckboxesInPane,
+                                    dualPaneEnabled = dualPaneEnabled,
                                     isTv = isTv,
                                     iconSizeDp = gridIconDp,
-                                    dragPaths = if (selected) pane.selectedPaths.toList() else listOf(item.path),
+                                    provideDragPaths = {
+                                        val latest = currentSelectedPaths
+                                        if (item.path in latest) latest.toList() else listOf(item.path)
+                                    },
                                     onClick = { onActivate(); onItemClick(item) },
                                     onLongClickPhone = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onActivate()
-                                        if (pane.selectedPaths.isEmpty()) onToggleSelect(item.path) else onQuickLook(item)
+                                        onToggleSelect(item.path)
                                     },
                                     onToggleSelect = { onActivate(); onToggleSelect(item.path) },
                                     onQuickLook = { onQuickLook(item) },
                                     onProperties = { onProperties(item) },
                                     onRename = { onRenameSingle(item) },
-                                    onDelete = { onToggleSelect(item.path); onDeleteSelected() },
+                                    onDelete = {
+                                        if (!selected) onToggleSelect(item.path)
+                                        onDeleteSelected()
+                                    },
                                     onCompress = { onCompressSelected(listOf(item)) },
                                     onExtract = { sub -> onExtractArchive(item, sub) },
                                     onShare = { onShareItems(listOf(item)) },
@@ -506,17 +443,26 @@ fun FilePaneView(
                     else -> {
                         val listIconDp = (36f * effectiveScale).toInt().coerceIn(24, 78)
                         val rowVertPadDp = (8f * effectiveScale).toInt().coerceIn(5, 16)
-                        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
+                        val dividerStartDp = (if (showCheckboxesInPane) 48 else 0) + listIconDp + 22
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(top = 4.dp, bottom = 88.dp)
+                        ) {
                             items(pane.displayedItems, key = { it.path }) { item ->
                                 val selected = item.path in pane.selectedPaths
                                 FileListRow(
                                     paneKeyPrefix = paneKeyPrefix,
                                     item = item,
                                     selected = selected,
+                                    showCheckbox = showCheckboxesInPane,
+                                    dualPaneEnabled = dualPaneEnabled,
                                     isTv = isTv,
                                     iconSizeDp = listIconDp,
                                     verticalPaddingDp = rowVertPadDp,
-                                    dragPaths = if (selected) pane.selectedPaths.toList() else listOf(item.path),
+                                    provideDragPaths = {
+                                        val latest = currentSelectedPaths
+                                        if (item.path in latest) latest.toList() else listOf(item.path)
+                                    },
                                     onClick = { onActivate(); onItemClick(item) },
                                     onLongClickPhone = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -527,7 +473,10 @@ fun FilePaneView(
                                     onQuickLook = { onQuickLook(item) },
                                     onProperties = { onProperties(item) },
                                     onRename = { onRenameSingle(item) },
-                                    onDelete = { onToggleSelect(item.path); onDeleteSelected() },
+                                    onDelete = {
+                                        if (!selected) onToggleSelect(item.path)
+                                        onDeleteSelected()
+                                    },
                                     onCompress = { onCompressSelected(listOf(item)) },
                                     onExtract = { sub -> onExtractArchive(item, sub) },
                                     onShare = { onShareItems(listOf(item)) },
@@ -541,7 +490,7 @@ fun FilePaneView(
                                 HorizontalDivider(
                                     thickness = 0.5.dp,
                                     color = finderColors.hairline.copy(alpha = 0.6f),
-                                    modifier = Modifier.padding(start = (listIconDp + 22).dp)
+                                    modifier = Modifier.padding(start = dividerStartDp.dp)
                                 )
                             }
                         }
@@ -566,11 +515,11 @@ fun FilePaneView(
                     style = MaterialTheme.typography.bodySmall,
                     color = finderColors.secondaryText
                 )
-                if (isDragHovering) {
-                    Text("Drop here to copy", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                if (isDragHovering && dualPaneEnabled) {
+                    Text("Drop here to copy or move", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 } else if (isTv) {
                     Text(
-                        "Hold OK or Menu for options • Y for Dual Pane",
+                        "OK opens • Space/X selects • Hold OK or Menu for options",
                         style = MaterialTheme.typography.labelSmall,
                         color = finderColors.secondaryText
                     )
@@ -658,10 +607,12 @@ private fun FileListRow(
     paneKeyPrefix: String,
     item: FileItem,
     selected: Boolean,
+    showCheckbox: Boolean,
+    dualPaneEnabled: Boolean,
     isTv: Boolean,
     iconSizeDp: Int,
     verticalPaddingDp: Int,
-    dragPaths: List<String>,
+    provideDragPaths: () -> List<String>,
     onClick: () -> Unit,
     onLongClickPhone: () -> Unit,
     onToggleSelect: () -> Unit,
@@ -682,33 +633,16 @@ private fun FileListRow(
     val finderColors = LocalFinderColors.current
     var showMenu by remember { mutableStateOf(false) }
     val dateFmt = remember { SimpleDateFormat("MMM d, yyyy HH:mm", Locale.getDefault()) }
+    val latestProvideDragPaths by rememberUpdatedState(provideDragPaths)
 
-    val dragTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-    val dragModifier = if (!isTv && !item.isRemote && !item.isArchiveEntry && !item.path.startsWith("content://")) {
-        Modifier.dragAndDropSource(
-            drawDragDecoration = {
-                drawRoundRect(color = dragTint, cornerRadius = CornerRadius(18f, 18f))
-            }
-        ) {
-            detectDragGesturesAfterLongPress(
-                onDragStart = {
-                    startTransfer(
-                        DragAndDropTransferData(
-                            clipData = ClipData.newPlainText("finderx_paths", dragPaths.joinToString("\n"))
-                        )
-                    )
-                },
-                onDrag = { _, _ -> }
-            )
-        }
-    } else Modifier
+    val canDrag = dualPaneEnabled && selected && !isTv && !item.isRemote && !item.isArchiveEntry && !item.path.startsWith("content://")
+    val dragTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
 
     val rowShape = RoundedCornerShape(10.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (isTv) Modifier.heightIn(min = 56.dp) else Modifier)
-            .then(dragModifier)
+            .then(if (isTv) Modifier.heightIn(min = 56.dp) else Modifier.heightIn(min = 48.dp))
             .clip(if (isTv) rowShape else RoundedCornerShape(0.dp))
             .background(if (selected) finderColors.selectionTint else Color.Transparent)
             .tvFocusRing(
@@ -720,16 +654,50 @@ private fun FileListRow(
             .tvItemKeys(
                 isTv = isTv,
                 onOpenMenu = { showMenu = true },
-                onQuickLook = onQuickLook
+                onQuickLook = onQuickLook,
+                onToggleSelect = onToggleSelect
             )
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = { if (isTv) showMenu = true else onLongClickPhone() }
             )
-            .padding(horizontal = if (isTv) 16.dp else 12.dp, vertical = verticalPaddingDp.dp),
+            .padding(
+                start = if (showCheckbox) 4.dp else (if (isTv) 16.dp else 12.dp),
+                end = if (isTv) 16.dp else 12.dp,
+                top = verticalPaddingDp.dp,
+                bottom = verticalPaddingDp.dp
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (isTv) 14.dp else 10.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 8.dp)
     ) {
+        if (showCheckbox) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .tvFocusRing(
+                        shape = RoundedCornerShape(8.dp),
+                        area = TvFocusArea.CONTENT,
+                        focusKey = "${paneKeyPrefix}_chk_${item.path}"
+                    )
+                    .semantics {
+                        contentDescription = "Select ${item.name}"
+                        role = Role.Checkbox
+                    }
+                    .clickable(onClick = onToggleSelect),
+                contentAlignment = Alignment.Center
+            ) {
+                Checkbox(
+                    checked = selected,
+                    onCheckedChange = null,
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = MaterialTheme.colorScheme.primary,
+                        uncheckedColor = finderColors.secondaryText.copy(alpha = 0.7f)
+                    )
+                )
+            }
+        }
+
         FileThumbnailOrIcon(item = item, sizeDp = iconSizeDp)
 
         Column(modifier = Modifier.weight(1f)) {
@@ -760,9 +728,46 @@ private fun FileListRow(
             Text(meta, style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText, maxLines = 1)
         }
 
-        if (selected) {
-            Icon(Icons.Outlined.CheckCircle, "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp.tvScaled(isTv)))
-        } else if (!isTv) {
+        if (canDrag) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .semantics {
+                        contentDescription = "Drag selected items"
+                    }
+                    .dragAndDropSource(
+                        drawDragDecoration = {
+                            drawRoundRect(color = dragTint, cornerRadius = CornerRadius(18f, 18f))
+                        }
+                    ) {
+                        detectDragGestures(
+                            onDragStart = {
+                                val payloadPaths = latestProvideDragPaths()
+                                if (payloadPaths.isNotEmpty()) {
+                                    startTransfer(
+                                        DragAndDropTransferData(
+                                            clipData = ClipData.newPlainText(
+                                                "finderx_paths:$paneKeyPrefix",
+                                                payloadPaths.joinToString("\n")
+                                            )
+                                        )
+                                    )
+                                }
+                            },
+                            onDrag = { change, _ -> change.consume() }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.DragIndicator,
+                    contentDescription = "Drag selected items",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        } else if (!selected && !isTv) {
             IconButton(onClick = onQuickLook, modifier = Modifier.size(30.dp)) {
                 Icon(Icons.Outlined.RemoveRedEye, "Quick Look", tint = finderColors.secondaryText, modifier = Modifier.size(18.dp))
             }
@@ -828,9 +833,11 @@ private fun FileGridCell(
     paneKeyPrefix: String,
     item: FileItem,
     selected: Boolean,
+    showCheckbox: Boolean,
+    dualPaneEnabled: Boolean,
     isTv: Boolean,
     iconSizeDp: Int,
-    dragPaths: List<String>,
+    provideDragPaths: () -> List<String>,
     onClick: () -> Unit,
     onLongClickPhone: () -> Unit,
     onToggleSelect: () -> Unit,
@@ -850,34 +857,17 @@ private fun FileGridCell(
 ) {
     val finderColors = LocalFinderColors.current
     var showMenu by remember { mutableStateOf(false) }
+    val latestProvideDragPaths by rememberUpdatedState(provideDragPaths)
 
-    val dragTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-    val dragModifier = if (!isTv && !item.isRemote && !item.isArchiveEntry && !item.path.startsWith("content://")) {
-        Modifier.dragAndDropSource(
-            drawDragDecoration = {
-                drawRoundRect(color = dragTint, cornerRadius = CornerRadius(20f, 20f))
-            }
-        ) {
-            detectDragGesturesAfterLongPress(
-                onDragStart = {
-                    startTransfer(
-                        DragAndDropTransferData(
-                            clipData = ClipData.newPlainText("finderx_paths", dragPaths.joinToString("\n"))
-                        )
-                    )
-                },
-                onDrag = { _, _ -> }
-            )
-        }
-    } else Modifier
+    val canDrag = dualPaneEnabled && selected && !isTv && !item.isRemote && !item.isArchiveEntry && !item.path.startsWith("content://")
+    val dragTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
 
     val cellShape = RoundedCornerShape(10.dp)
     Box(
         modifier = Modifier
             .clip(cellShape)
-            .then(dragModifier)
             .background(if (selected) finderColors.selectionTint else Color.Transparent)
-            .border(if (selected) 1.dp else 0.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, cellShape)
+            .border(if (selected) 1.5.dp else 0.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, cellShape)
             .tvFocusRing(
                 shape = cellShape,
                 area = TvFocusArea.CONTENT,
@@ -887,7 +877,8 @@ private fun FileGridCell(
             .tvItemKeys(
                 isTv = isTv,
                 onOpenMenu = { showMenu = true },
-                onQuickLook = onQuickLook
+                onQuickLook = onQuickLook,
+                onToggleSelect = onToggleSelect
             )
             .combinedClickable(
                 onClick = onClick,
@@ -897,14 +888,102 @@ private fun FileGridCell(
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
             Box(modifier = Modifier.fillMaxWidth()) {
-                Box(modifier = Modifier.align(Alignment.Center)) {
+                Box(modifier = Modifier.align(Alignment.Center).padding(top = 6.dp)) {
                     FileThumbnailOrIcon(item = item, sizeDp = iconSizeDp)
                 }
-                if (!isTv) {
-                    IconButton(onClick = { showMenu = true }, modifier = Modifier.align(Alignment.TopEnd).size(22.dp)) {
+
+                if (showCheckbox) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .tvFocusRing(
+                                shape = CircleShape,
+                                area = TvFocusArea.CONTENT,
+                                focusKey = "${paneKeyPrefix}_grid_chk_${item.path}"
+                            )
+                            .semantics {
+                                contentDescription = "Select ${item.name}"
+                                role = Role.Checkbox
+                            }
+                            .clickable(onClick = onToggleSelect),
+                        contentAlignment = Alignment.TopStart
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
+                                )
+                                .border(
+                                    width = 1.2.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else finderColors.secondaryText.copy(alpha = 0.65f),
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Check,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (canDrag) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                            .semantics {
+                                contentDescription = "Drag selected items"
+                            }
+                            .dragAndDropSource(
+                                drawDragDecoration = {
+                                    drawRoundRect(color = dragTint, cornerRadius = CornerRadius(20f, 20f))
+                                }
+                            ) {
+                                detectDragGestures(
+                                    onDragStart = {
+                                        val payloadPaths = latestProvideDragPaths()
+                                        if (payloadPaths.isNotEmpty()) {
+                                            startTransfer(
+                                                DragAndDropTransferData(
+                                                    clipData = ClipData.newPlainText(
+                                                        "finderx_paths:$paneKeyPrefix",
+                                                        payloadPaths.joinToString("\n")
+                                                    )
+                                                )
+                                            )
+                                        }
+                                    },
+                                    onDrag = { change, _ -> change.consume() }
+                                )
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.DragIndicator,
+                            contentDescription = "Drag selected items",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                } else if (!isTv) {
+                    IconButton(onClick = { showMenu = true }, modifier = Modifier.align(Alignment.TopEnd).size(24.dp)) {
                         Icon(Icons.Outlined.MoreHoriz, "Actions", tint = finderColors.secondaryText, modifier = Modifier.size(16.dp))
                     }
                 }
+
                 ItemContextMenu(
                     expanded = showMenu,
                     item = item,
@@ -995,14 +1074,12 @@ private fun ItemContextMenu(
             onClick = { onDismiss(); onQuickLook() },
             modifier = Modifier.tvDialogInitialFocus(item.category != FileCategory.APK).tvFocusRing(RoundedCornerShape(6.dp))
         )
-        if (isTv) {
-            DropdownMenuItem(
-                text = { Text(if (selected) "Deselect Item" else "Select Item") },
-                leadingIcon = { Icon(Icons.Outlined.SelectAll, null) },
-                onClick = { onDismiss(); onToggleSelect() },
-                modifier = itemMod
-            )
-        }
+        DropdownMenuItem(
+            text = { Text(if (selected) "Deselect Item" else "Select Item") },
+            leadingIcon = { Icon(Icons.Outlined.SelectAll, null) },
+            onClick = { onDismiss(); onToggleSelect() },
+            modifier = itemMod
+        )
         if (!item.isDirectory) {
             DropdownMenuItem(text = { Text("Open With...") }, leadingIcon = { Icon(Icons.Outlined.OpenInNew, null) }, onClick = { onDismiss(); onOpenWith() }, modifier = itemMod)
             DropdownMenuItem(text = { Text("Edit as Text / Code") }, onClick = { onDismiss(); onOpenAs(ViewerType.CODE_EDITOR) }, modifier = itemMod)

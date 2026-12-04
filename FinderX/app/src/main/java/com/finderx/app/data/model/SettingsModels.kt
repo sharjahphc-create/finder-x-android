@@ -17,6 +17,7 @@ data class AppSettings(
     val defaultSortField: SortField = SortField.NAME,
     val defaultSortOrder: SortOrder = SortOrder.ASCENDING,
     val showHiddenFiles: Boolean = false,
+    val showSelectionCheckboxes: Boolean = true,
     val confirmBeforeDelete: Boolean = true,
     val useRecycleBin: Boolean = true,
     val recycleBinRetentionDays: Int = 30,

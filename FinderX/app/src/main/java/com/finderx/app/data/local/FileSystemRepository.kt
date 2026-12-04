@@ -252,8 +252,22 @@ class FileSystemRepository(
         onBytesCopied: (Long) -> Unit, isCancelled: () -> Boolean, waitWhilePaused: suspend () -> Unit,
         shizukuEnabled: Boolean = false
     ): TransferOutcome = withContext(Dispatchers.IO) {
+        val targetCandidate = File(destDir, source.name)
+        val isSameCanonicalPath = runCatching { targetCandidate.canonicalPath == source.canonicalPath }
+            .getOrElse { targetCandidate.absolutePath == source.absolutePath }
+        if (isSameCanonicalPath) {
+            return@withContext TransferOutcome(
+                sourcePath = source.absolutePath,
+                targetPath = targetCandidate.absolutePath,
+                isDirectory = source.isDirectory,
+                size = 0L,
+                lastModified = 0L,
+                skipped = true,
+                replacedExisting = false
+            )
+        }
         if (shizukuEnabled && (shizukuFileHelper.isRestrictedAndroidPath(source.absolutePath) || shizukuFileHelper.isRestrictedAndroidPath(destDir.absolutePath))) {
-            val targetPath = File(destDir, source.name).absolutePath
+            val targetPath = targetCandidate.absolutePath
             if (!shizukuFileHelper.copyInternal(source.absolutePath, targetPath, isMove)) {
                 error("Shizuku transfer failed for ${source.name}")
             }

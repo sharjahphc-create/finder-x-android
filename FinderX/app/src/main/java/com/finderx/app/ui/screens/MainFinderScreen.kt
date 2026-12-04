@@ -3,8 +3,12 @@ package com.finderx.app.ui.screens
 import android.content.res.Configuration
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -57,6 +61,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
@@ -70,21 +75,23 @@ import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.formatFileSize
 import com.finderx.app.service.ApkInstallResultReceiver
 import com.finderx.app.service.FileOperationService
+import com.finderx.app.ui.components.ApkInstallReviewDialog
 import com.finderx.app.ui.components.ArchivePasswordDialog
 import com.finderx.app.ui.components.BatchRenameDialog
 import com.finderx.app.ui.components.ConfirmDeleteDialog
 import com.finderx.app.ui.components.ConflictResolutionDialog
 import com.finderx.app.ui.components.CreateArchiveDialog
 import com.finderx.app.ui.components.CreateItemDialog
+import com.finderx.app.ui.components.DropConfirmationDialog
 import com.finderx.app.ui.components.FilePaneView
 import com.finderx.app.ui.components.FinderSidebar
 import com.finderx.app.ui.components.FinderTopBar
 import com.finderx.app.ui.components.IncomingFileDialog
 import com.finderx.app.ui.components.PropertiesDialog
-import com.finderx.app.ui.components.ApkInstallReviewDialog
 import com.finderx.app.ui.components.QuickLookDialog
 import com.finderx.app.ui.components.RenameDialog
 import com.finderx.app.ui.components.SearchFilterDialog
+import com.finderx.app.ui.components.SpeedDialFab
 import com.finderx.app.ui.icons.FinderItemIcon
 import com.finderx.app.ui.state.AppSection
 import com.finderx.app.ui.state.MainViewModel
@@ -152,6 +159,8 @@ fun MainFinderScreen(
     val pairedDevices by viewModel.pairedDevices.collectAsState()
     val wifiShareState by viewModel.wifiShareState.collectAsState()
     val incomingFileRequest by viewModel.incomingFileRequest.collectAsState()
+    val pendingNewConnection by viewModel.pendingNewConnection.collectAsState()
+    val pendingDropRequest by viewModel.pendingDropRequest.collectAsState()
     val wifiSharePreferReceive by viewModel.wifiSharePreferReceive.collectAsState()
     val ftpState by viewModel.container.ftpServerEngine.state.collectAsState()
     val webFsState by viewModel.container.webFsServerEngine.state.collectAsState()
@@ -162,16 +171,31 @@ fun MainFinderScreen(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
 
     var showCreateDialog by remember { mutableStateOf(false) }
+    var createDialogInitialIsFolder by remember { mutableStateOf(true) }
+    var speedDialExpanded by remember { mutableStateOf(false) }
     var showSearchDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Pair<PaneId, FileItem>?>(null) }
     var deleteTarget by remember { mutableStateOf<Pair<PaneId, List<FileItem>>?>(null) }
     var compressTarget by remember { mutableStateOf<Pair<PaneId, List<FileItem>>?>(null) }
     var batchRenameTarget by remember { mutableStateOf<Pair<PaneId, List<FileItem>>?>(null) }
 
+    val isInsideArchive = activePane.activeTab.archiveContainerPath != null
+    val isBrowsingRemoteOrCloud = activePane.activeTab.remoteServer != null || activePane.activeTab.isCloud
+    val showSpeedDialFab = currentSection == AppSection.FILES &&
+        !isInsideArchive &&
+        activePane.selectedPaths.isEmpty()
+
+    LaunchedEffect(showSpeedDialFab) {
+        if (!showSpeedDialFab && speedDialExpanded) {
+            speedDialExpanded = false
+        }
+    }
+
     val hasAnyModal = showCreateDialog || showSearchDialog || renameTarget != null ||
         deleteTarget != null || compressTarget != null || batchRenameTarget != null ||
         quickLookItem != null || properties != null || pendingArchivePassword != null ||
-        conflictRequest != null || incomingFileRequest != null || activeReceivedApkReview != null
+        conflictRequest != null || incomingFileRequest != null || activeReceivedApkReview != null ||
+        pendingDropRequest != null
 
     LaunchedEffect(snackbarNotice?.id) {
         val notice = snackbarNotice ?: return@LaunchedEffect
@@ -223,13 +247,15 @@ fun MainFinderScreen(
 
     if (isTv) {
         val handleTvBack = !hasAnyModal && (
-            activePane.selectedPaths.isNotEmpty() ||
+            speedDialExpanded ||
+                activePane.selectedPaths.isNotEmpty() ||
                 (currentSection == AppSection.FILES && activePane.activeTab.backStack.isNotEmpty()) ||
                 tvFocusController.currentArea != TvFocusArea.SIDEBAR ||
                 currentSection != AppSection.TV_HOME
             )
         BackHandler(enabled = handleTvBack) {
             when {
+                speedDialExpanded -> speedDialExpanded = false
                 activePane.selectedPaths.isNotEmpty() -> viewModel.clearSelection(activePaneId)
                 currentSection == AppSection.FILES && activePane.activeTab.backStack.isNotEmpty() -> viewModel.goBack(activePaneId)
                 tvFocusController.currentArea != TvFocusArea.SIDEBAR -> {
@@ -242,12 +268,27 @@ fun MainFinderScreen(
             }
         }
     } else {
-        BackHandler(enabled = currentSection != AppSection.FILES || activePane.activeTab.backStack.isNotEmpty() || activePane.selectedPaths.isNotEmpty()) {
+        BackHandler(
+            enabled = speedDialExpanded ||
+                activePane.selectedPaths.isNotEmpty() ||
+                currentSection != AppSection.FILES ||
+                activePane.activeTab.backStack.isNotEmpty()
+        ) {
             when {
+                speedDialExpanded -> speedDialExpanded = false
                 activePane.selectedPaths.isNotEmpty() -> viewModel.clearSelection(activePaneId)
                 currentSection != AppSection.FILES -> viewModel.selectSection(AppSection.FILES)
                 else -> viewModel.goBack(activePaneId)
             }
+        }
+    }
+
+    val triggerDeleteForPane: (PaneId) -> Unit = { paneId ->
+        val pane = if (paneId == PaneId.LEFT) leftPane else rightPane
+        val sel = pane.selectedItems
+        if (sel.isNotEmpty()) {
+            if (settings.confirmBeforeDelete) deleteTarget = paneId to sel
+            else viewModel.deleteItems(paneId, sel, false)
         }
     }
 
@@ -330,7 +371,10 @@ fun MainFinderScreen(
             val mainContent: @Composable () -> Unit = {
                 Scaffold(
                     snackbarHost = {
-                        SnackbarHost(snackbarHostState) { data ->
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier.padding(bottom = if (showSpeedDialFab) 72.dp else 0.dp)
+                        ) { data ->
                             Snackbar(
                                 modifier = Modifier.padding(12.dp),
                                 action = data.visuals.actionLabel?.let { label ->
@@ -374,6 +418,29 @@ fun MainFinderScreen(
                             sortOrder = activePane.sortOrder,
                             folderIconScale = settings.folderIconScale,
                             undoState = undoState,
+                            selectedItems = if (currentSection == AppSection.FILES) activePane.selectedItems else emptyList(),
+                            onClearSelection = { viewModel.clearSelection(activePaneId) },
+                            onSelectAll = { viewModel.selectAll(activePaneId) },
+                            onInvertSelection = { viewModel.invertSelection(activePaneId) },
+                            onCopySelected = {
+                                viewModel.copyToClipboard(activePane.selectedItems, false)
+                                viewModel.clearSelection(activePaneId)
+                            },
+                            onCutSelected = {
+                                viewModel.copyToClipboard(activePane.selectedItems, true)
+                                viewModel.clearSelection(activePaneId)
+                            },
+                            onDeleteSelected = { triggerDeleteForPane(activePaneId) },
+                            onShareSelected = onShareFiles,
+                            onCompressSelected = { compressTarget = activePaneId to it },
+                            onRenameSingle = { renameTarget = activePaneId to it },
+                            onBatchRenameSelected = { batchRenameTarget = activePaneId to it },
+                            onPropertiesSingle = { viewModel.showProperties(it) },
+                            onQuickLookSingle = { viewModel.showQuickLook(it) },
+                            onOpenWithSingle = onOpenWith,
+                            onWifiShareSelected = { viewModel.startWifiShareWithItems(it) },
+                            onCopyToOtherPane = { viewModel.copyOrMoveSelectedToOtherPane(activePaneId, false) },
+                            onMoveToOtherPane = { viewModel.copyOrMoveSelectedToOtherPane(activePaneId, true) },
                             onUndo = { viewModel.undoLastOperation() },
                             onRedo = { viewModel.redoLastOperation() },
                             onToggleSidebar = { scope.launch { drawerState.open() } },
@@ -382,7 +449,10 @@ fun MainFinderScreen(
                             onViewModeChange = { viewModel.setViewMode(activePaneId, it) },
                             onToggleDualPane = { viewModel.toggleDualPane() },
                             onOpenSearch = { showSearchDialog = true },
-                            onCreateNew = { showCreateDialog = true },
+                            onCreateNew = {
+                                createDialogInitialIsFolder = true
+                                showCreateDialog = true
+                            },
                             onPaste = { viewModel.pasteIntoPane(activePaneId) },
                             onToggleHidden = { viewModel.toggleHiddenFiles() },
                             onSortChange = { field, order -> viewModel.setSort(activePaneId, field, order) },
@@ -455,6 +525,7 @@ fun MainFinderScreen(
                                             isActive = activePaneId == pane.paneId,
                                             dualPaneEnabled = dualPaneEnabled,
                                             showHiddenFiles = settings.showHiddenFiles,
+                                            showSelectionCheckboxes = settings.showSelectionCheckboxes,
                                             folderIconScale = settings.folderIconScale,
                                             onActivate = { viewModel.setActivePane(pane.paneId) },
                                             onSelectTab = { viewModel.selectTab(pane.paneId, it) },
@@ -464,21 +535,10 @@ fun MainFinderScreen(
                                             onClearSearch = { viewModel.clearSearch(pane.paneId) },
                                             onItemClick = { viewModel.onItemClicked(pane.paneId, it) },
                                             onToggleSelect = { viewModel.toggleSelection(pane.paneId, it) },
-                                            onSelectAll = { viewModel.selectAll(pane.paneId) },
-                                            onClearSelection = { viewModel.clearSelection(pane.paneId) },
                                             onQuickLook = { viewModel.showQuickLook(it) },
                                             onProperties = { viewModel.showProperties(it) },
-                                            onCopySelected = { viewModel.copyToClipboard(pane.selectedItems, false); viewModel.clearSelection(pane.paneId) },
-                                            onCutSelected = { viewModel.copyToClipboard(pane.selectedItems, true); viewModel.clearSelection(pane.paneId) },
-                                            onDeleteSelected = {
-                                                val sel = pane.selectedItems
-                                                if (sel.isNotEmpty()) {
-                                                    if (settings.confirmBeforeDelete) deleteTarget = pane.paneId to sel
-                                                    else viewModel.deleteItems(pane.paneId, sel, false)
-                                                }
-                                            },
+                                            onDeleteSelected = { triggerDeleteForPane(pane.paneId) },
                                             onRenameSingle = { renameTarget = pane.paneId to it },
-                                            onBatchRename = { batchRenameTarget = pane.paneId to it },
                                             onCompressSelected = { compressTarget = pane.paneId to it },
                                             onExtractArchive = { item, toSub -> viewModel.extractArchive(pane.paneId, item.path, toSub) },
                                             onShareItems = onShareFiles,
@@ -488,9 +548,7 @@ fun MainFinderScreen(
                                             onOpenAs = { item, vType -> viewModel.openViewer(item, vType) },
                                             onCreateShortcut = onCreateShortcut,
                                             onSetTag = { item, tag -> viewModel.setTag(item.path, tag) },
-                                            onCopyToOtherPane = { viewModel.copyOrMoveSelectedToOtherPane(pane.paneId, false) },
-                                            onMoveToOtherPane = { viewModel.copyOrMoveSelectedToOtherPane(pane.paneId, true) },
-                                            onDropPathsHere = { paths, move -> viewModel.transferPathsToPath(paths, pane.activeTab.path, move) },
+                                            onDropPathsHere = { paths -> viewModel.requestDropPaths(paths, pane.paneId) },
                                             onListDirectorySync = { path ->
                                                 viewModel.container.fileSystemRepository.listDirectory(
                                                     path, settings.showHiddenFiles, pane.sortField, pane.sortOrder,
@@ -501,27 +559,78 @@ fun MainFinderScreen(
                                         )
                                     }
 
-                                    if (dualPaneEnabled) {
-                                        if (isWideScreen || isLandscape) {
-                                            Row(
-                                                modifier = Modifier.fillMaxSize().padding(8.dp),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                renderPane(leftPane, Modifier.weight(1f).fillMaxHeight())
-                                                renderPane(rightPane, Modifier.weight(1f).fillMaxHeight())
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        if (dualPaneEnabled) {
+                                            if (isWideScreen || isLandscape) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxSize().padding(8.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    renderPane(leftPane, Modifier.weight(1f).fillMaxHeight())
+                                                    renderPane(rightPane, Modifier.weight(1f).fillMaxHeight())
+                                                }
+                                            } else {
+                                                Column(
+                                                    modifier = Modifier.fillMaxSize().padding(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    renderPane(leftPane, Modifier.weight(1f).fillMaxWidth())
+                                                    renderPane(rightPane, Modifier.weight(1f).fillMaxWidth())
+                                                }
                                             }
                                         } else {
-                                            Column(
-                                                modifier = Modifier.fillMaxSize().padding(8.dp),
-                                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                renderPane(leftPane, Modifier.weight(1f).fillMaxWidth())
-                                                renderPane(rightPane, Modifier.weight(1f).fillMaxWidth())
+                                            Box(modifier = Modifier.fillMaxSize().padding(8.dp)) {
+                                                renderPane(leftPane, Modifier.fillMaxSize())
                                             }
                                         }
-                                    } else {
-                                        Box(modifier = Modifier.fillMaxSize().padding(8.dp)) {
-                                            renderPane(leftPane, Modifier.fillMaxSize())
+
+                                        // Dimming scrim behind expanded SpeedDialFab
+                                        AnimatedVisibility(
+                                            visible = showSpeedDialFab && speedDialExpanded,
+                                            enter = fadeIn(),
+                                            exit = fadeOut(),
+                                            modifier = Modifier.fillMaxSize()
+                                        ) {
+                                            val scrimInteraction = remember { MutableInteractionSource() }
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .background(Color.Black.copy(alpha = 0.34f))
+                                                    .clickable(
+                                                        interactionSource = scrimInteraction,
+                                                        indication = null
+                                                    ) {
+                                                        speedDialExpanded = false
+                                                    }
+                                            )
+                                        }
+
+                                        if (showSpeedDialFab) {
+                                            SpeedDialFab(
+                                                expanded = speedDialExpanded,
+                                                showNewFile = !isBrowsingRemoteOrCloud,
+                                                onToggleExpanded = { speedDialExpanded = !speedDialExpanded },
+                                                onNewFolder = {
+                                                    speedDialExpanded = false
+                                                    createDialogInitialIsFolder = true
+                                                    showCreateDialog = true
+                                                },
+                                                onNewFile = {
+                                                    speedDialExpanded = false
+                                                    createDialogInitialIsFolder = false
+                                                    showCreateDialog = true
+                                                },
+                                                onNewConnection = {
+                                                    speedDialExpanded = false
+                                                    viewModel.requestNewConnection()
+                                                },
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .padding(
+                                                        end = if (isTv) 24.dp else 18.dp,
+                                                        bottom = if (isTv) 24.dp else 18.dp
+                                                    )
+                                            )
                                         }
                                     }
                                 }
@@ -609,7 +718,9 @@ fun MainFinderScreen(
                                     onConnectCloudProvider = onConnectCloudProvider,
                                     onBrowseCloudAccount = { viewModel.openCloudAccountInPane(it) },
                                     onDisconnectCloudAccount = { viewModel.disconnectCloudAccount(it.id) },
-                                    onMessage = { viewModel.showMessage(it) }
+                                    onMessage = { viewModel.showMessage(it) },
+                                    openAddDialogRequest = pendingNewConnection,
+                                    onAddDialogRequestConsumed = { viewModel.consumeNewConnectionRequest() }
                                 )
                                 AppSection.TOOLS -> ToolsHubScreen(
                                     toolsEngine = viewModel.container.fileToolsEngine,
@@ -707,8 +818,21 @@ fun MainFinderScreen(
         )
     }
 
+    pendingDropRequest?.let { dropReq ->
+        DropConfirmationDialog(
+            itemCount = dropReq.sourcePaths.size,
+            targetFolderTitle = dropReq.targetTitle,
+            targetFolderPath = dropReq.targetDirPath,
+            onCopy = { viewModel.confirmPendingDrop(isMove = false) },
+            onMove = { viewModel.confirmPendingDrop(isMove = true) },
+            onDismiss = { viewModel.dismissPendingDrop() }
+        )
+    }
+
     if (showCreateDialog) {
         CreateItemDialog(
+            initialIsFolder = createDialogInitialIsFolder,
+            allowCreateFile = !isBrowsingRemoteOrCloud,
             onDismiss = { showCreateDialog = false },
             onCreateFolder = { viewModel.createFolder(activePaneId, it) },
             onCreateFile = { viewModel.createFile(activePaneId, it) }

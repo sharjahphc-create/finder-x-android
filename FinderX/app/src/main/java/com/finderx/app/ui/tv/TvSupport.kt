@@ -9,7 +9,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -168,7 +167,8 @@ fun Modifier.tvDialogInitialFocus(enabled: Boolean = true): Modifier = composed 
 fun Modifier.tvItemKeys(
     isTv: Boolean,
     onOpenMenu: () -> Unit,
-    onQuickLook: (() -> Unit)? = null
+    onQuickLook: (() -> Unit)? = null,
+    onToggleSelect: (() -> Unit)? = null
 ): Modifier = if (!isTv) {
     this
 } else {
@@ -181,9 +181,16 @@ fun Modifier.tvItemKeys(
                 val isConfirmKey = code == KeyEvent.KEYCODE_DPAD_CENTER ||
                     code == KeyEvent.KEYCODE_ENTER ||
                     code == KeyEvent.KEYCODE_NUMPAD_ENTER
+                val isToggleSelectKey = code == KeyEvent.KEYCODE_SPACE ||
+                    code == KeyEvent.KEYCODE_X ||
+                    code == KeyEvent.KEYCODE_BUTTON_X
                 when {
+                    keyEvent.type == KeyEventType.KeyDown && isToggleSelectKey && onToggleSelect != null -> {
+                        onToggleSelect()
+                        true
+                    }
                     keyEvent.type == KeyEventType.KeyDown &&
-                        (code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_BUTTON_X) -> {
+                        (code == KeyEvent.KEYCODE_MENU || (code == KeyEvent.KEYCODE_BUTTON_X && onToggleSelect == null)) -> {
                         onOpenMenu()
                         true
                     }
@@ -218,3 +225,4 @@ fun Modifier.tvItemKeys(
             }
     }
 }
+
