@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import com.finderx.app.data.model.CloudProviderType
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.formatFileSize
+import com.finderx.app.data.tools.OrganizeState
 import com.finderx.app.service.ApkInstallResultReceiver
 import com.finderx.app.service.FileOperationService
 import com.finderx.app.ui.components.ApkInstallReviewDialog
@@ -84,6 +85,7 @@ import com.finderx.app.ui.components.FinderSidebar
 import com.finderx.app.ui.components.FinderTopBar
 import com.finderx.app.ui.components.FloatingOperationProgressWheel
 import com.finderx.app.ui.components.IncomingFileDialog
+import com.finderx.app.ui.components.OrganizeFolderDialogs
 import com.finderx.app.ui.components.PropertiesDialog
 import com.finderx.app.ui.components.QuickLookDialog
 import com.finderx.app.ui.components.RenameDialog
@@ -159,6 +161,7 @@ fun MainFinderScreen(
     val pendingNewConnection by viewModel.pendingNewConnection.collectAsState()
     val pendingDropRequest by viewModel.pendingDropRequest.collectAsState()
     val organizeDownloadsState by viewModel.organizeDownloadsState.collectAsState()
+    val organizeState by viewModel.organizeState.collectAsState()
     val wifiSharePreferReceive by viewModel.wifiSharePreferReceive.collectAsState()
     val ftpState by viewModel.container.ftpServerEngine.state.collectAsState()
     val webFsState by viewModel.container.webFsServerEngine.state.collectAsState()
@@ -179,6 +182,12 @@ fun MainFinderScreen(
 
     val isInsideArchive = activePane.activeTab.archiveContainerPath != null
     val isBrowsingRemoteOrCloud = activePane.activeTab.remoteServer != null || activePane.activeTab.isCloud
+    val canOrganizeActiveFolder = currentSection == AppSection.FILES &&
+        viewModel.canOrganizePath(
+            path = activePane.activeTab.path,
+            isArchive = isInsideArchive,
+            isRemoteOrCloud = isBrowsingRemoteOrCloud
+        )
     val showSpeedDialFab = currentSection == AppSection.FILES &&
         !isInsideArchive &&
         activePane.selectedPaths.isEmpty()
@@ -193,7 +202,7 @@ fun MainFinderScreen(
         deleteTarget != null || compressTarget != null || batchRenameTarget != null ||
         quickLookItem != null || properties != null || pendingArchivePassword != null ||
         conflictRequest != null || incomingFileRequest != null || activeReceivedApkReview != null ||
-        pendingDropRequest != null
+        pendingDropRequest != null || organizeState !is OrganizeState.Idle
 
     LaunchedEffect(snackbarNotice?.id) {
         val notice = snackbarNotice ?: return@LaunchedEffect
@@ -455,6 +464,8 @@ fun MainFinderScreen(
                             onToggleHidden = { viewModel.toggleHiddenFiles() },
                             onSortChange = { field, order -> viewModel.setSort(activePaneId, field, order) },
                             onFolderIconScaleChange = { viewModel.setFolderIconScale(it) },
+                            showOrganizeFolder = canOrganizeActiveFolder,
+                            onOrganizeFolder = { viewModel.prepareOrganizeFolder(activePaneId) },
                             onBookmarkCurrent = { viewModel.toggleBookmark(activePane.activeTab.path, activePane.activeTab.title) },
                             onRefresh = { viewModel.refreshAllPanes() }
                         )
@@ -508,6 +519,15 @@ fun MainFinderScreen(
                                             onOpenAs = { item, vType -> viewModel.openViewer(item, vType) },
                                             onCreateShortcut = onCreateShortcut,
                                             onSetTag = { item, tag -> viewModel.setTag(item.path, tag) },
+                                            canOrganizeFolder = { item ->
+                                                item.isDirectory &&
+                                                    !item.isArchiveEntry &&
+                                                    !item.isRemote &&
+                                                    viewModel.canOrganizePath(item.path)
+                                            },
+                                            onOrganizeFolder = { item ->
+                                                viewModel.prepareOrganizeFolderPath(item.path)
+                                            },
                                             onDropPathsHere = { paths -> viewModel.requestDropPaths(paths, pane.paneId) },
                                             onListDirectorySync = { path ->
                                                 viewModel.container.fileSystemRepository.listDirectory(
@@ -569,6 +589,7 @@ fun MainFinderScreen(
                                             SpeedDialFab(
                                                 expanded = speedDialExpanded,
                                                 showNewFile = !isBrowsingRemoteOrCloud,
+                                                showOrganizeFolder = canOrganizeActiveFolder,
                                                 onToggleExpanded = { speedDialExpanded = !speedDialExpanded },
                                                 onNewFolder = {
                                                     speedDialExpanded = false
@@ -583,6 +604,10 @@ fun MainFinderScreen(
                                                 onNewConnection = {
                                                     speedDialExpanded = false
                                                     viewModel.requestNewConnection()
+                                                },
+                                                onOrganizeFolder = {
+                                                    speedDialExpanded = false
+                                                    viewModel.prepareOrganizeFolder(activePaneId)
                                                 },
                                                 modifier = Modifier
                                                     .align(Alignment.BottomEnd)
@@ -889,6 +914,22 @@ fun MainFinderScreen(
             onCopiedMessage = { viewModel.showMessage(it) }
         )
     }
+
+    OrganizeFolderDialogs(
+        state = organizeState,
+        onToggleIncludeOther = { includeOther ->
+            val currentSub = (organizeState as? OrganizeState.Previewing)?.includeSubfolders ?: false
+            viewModel.updateOrganizeOptions(includeOther = includeOther, includeSubfolders = currentSub)
+        },
+        onToggleIncludeSubfolders = { includeSubfolders ->
+            val currentOther = (organizeState as? OrganizeState.Previewing)?.includeOther ?: false
+            viewModel.updateOrganizeOptions(includeOther = currentOther, includeSubfolders = includeSubfolders)
+        },
+        onConfirm = { plan, includeOther, includeSubfolders ->
+            viewModel.confirmOrganize(plan, includeOther, includeSubfolders)
+        },
+        onCancel = { viewModel.cancelOrganize() }
+    )
 }
 
 @Composable

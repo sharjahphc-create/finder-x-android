@@ -1,5 +1,6 @@
 package com.finderx.app.ui.state
 
+import android.media.MediaScannerConnection
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -43,14 +44,18 @@ import com.finderx.app.data.network.WifiShareState
 import com.finderx.app.data.tools.ApkSafetyValidator
 import com.finderx.app.data.tools.BundleValidationResult
 import com.finderx.app.data.tools.DownloadOrganizer
+import com.finderx.app.data.tools.FolderOrganizer
 import com.finderx.app.data.tools.LocalApkFileInfo
 import com.finderx.app.data.tools.OrganizeDownloadsState
+import com.finderx.app.data.tools.OrganizeEligibility
 import com.finderx.app.data.tools.OrganizePlan
+import com.finderx.app.data.tools.OrganizeState
 import com.finderx.app.di.AppContainer
 import com.finderx.app.service.ApkInstallResultReceiver
 import com.finderx.app.service.FileOperationService
 import com.finderx.app.ui.tv.DeviceProfile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -60,6 +65,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -161,6 +167,13 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
 
     private val _organizeDownloadsState = MutableStateFlow<OrganizeDownloadsState>(OrganizeDownloadsState.Idle)
     val organizeDownloadsState: StateFlow<OrganizeDownloadsState> = _organizeDownloadsState.asStateFlow()
+
+    private val _organizeState = MutableStateFlow<OrganizeState>(OrganizeState.Idle)
+    val organizeState: StateFlow<OrganizeState> = _organizeState.asStateFlow()
+
+    private var organizePreviewJob: Job? = null
+    private var organizeJob: Job? = null
+    private var lastOrganizedScanPaths: List<String> = emptyList()
 
     init {
         FileOperationService.onOperationFinishedCallback = { refreshAllPanes() }
@@ -1650,6 +1663,18 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         viewModelScope.launch {
             when (val res = container.undoManager.undo()) {
                 is UndoActionResult.Success -> {
+                    val scanPaths = lastOrganizedScanPaths
+                    if (scanPaths.isNotEmpty()) {
+                        lastOrganizedScanPaths = emptyList()
+                        runCatching {
+                            MediaScannerConnection.scanFile(
+                                container.appContext,
+                                scanPaths.distinct().toTypedArray(),
+                                null,
+                                null
+                            )
+                        }
+                    }
                     refreshAllPanes()
                     showMessage(res.message)
                 }
@@ -1838,6 +1863,194 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 
+    private fun currentStorageRoots(): List<String> =
+        (_storageVolumes.value.map { it.path } + primaryRoot).distinct()
+
+    fun checkOrganizeEligibility(
+        path: String,
+        isArchive: Boolean = false,
+        isRemoteOrCloud: Boolean = false
+    ): OrganizeEligibility = FolderOrganizer.checkEligibility(
+        path = path,
+        storageRoots = currentStorageRoots(),
+        isArchive = isArchive,
+        isRemoteOrCloud = isRemoteOrCloud || CloudOAuthHelper.isCloudUri(path)
+    )
+
+    fun canOrganizePath(
+        path: String,
+        isArchive: Boolean = false,
+        isRemoteOrCloud: Boolean = false
+    ): Boolean = checkOrganizeEligibility(path, isArchive, isRemoteOrCloud) is OrganizeEligibility.Allowed
+
+    fun prepareOrganizeFolder(paneId: PaneId) {
+        val tab = paneMutable(paneId).value.activeTab
+        val eligibility = checkOrganizeEligibility(
+            path = tab.path,
+            isArchive = tab.archiveContainerPath != null,
+            isRemoteOrCloud = tab.remoteServer != null || tab.isCloud
+        )
+        when (eligibility) {
+            is OrganizeEligibility.Blocked -> showMessage(eligibility.reason)
+            is OrganizeEligibility.Allowed -> prepareOrganizeFolderPath(tab.path)
+        }
+    }
+
+    fun prepareOrganizeFolderPath(
+        folderPath: String,
+        includeOther: Boolean = false,
+        includeSubfolders: Boolean = false
+    ) {
+        when (val eligibility = checkOrganizeEligibility(folderPath)) {
+            is OrganizeEligibility.Blocked -> {
+                showMessage(eligibility.reason)
+                return
+            }
+            is OrganizeEligibility.Allowed -> Unit
+        }
+        val targetDir = File(folderPath)
+        if (!targetDir.exists() || !targetDir.isDirectory) {
+            showMessage("Folder is not accessible.")
+            return
+        }
+        organizePreviewJob?.cancel()
+        _organizeState.value = OrganizeState.Previewing(
+            targetDirPath = folderPath,
+            plan = OrganizePlan(
+                items = emptyList(),
+                targetDirPath = folderPath,
+                includeOther = includeOther,
+                includeSubfolders = includeSubfolders
+            ),
+            includeOther = includeOther,
+            includeSubfolders = includeSubfolders,
+            isLoading = true
+        )
+        organizePreviewJob = viewModelScope.launch {
+            val plan = FolderOrganizer.buildPlan(
+                targetDir = targetDir,
+                nestedDocuments = false,
+                includeOther = includeOther,
+                includeSubfolders = includeSubfolders
+            )
+            if (isActive && _organizeState.value is OrganizeState.Previewing) {
+                _organizeState.value = OrganizeState.Previewing(
+                    targetDirPath = folderPath,
+                    plan = plan,
+                    includeOther = includeOther,
+                    includeSubfolders = includeSubfolders,
+                    isLoading = false
+                )
+            }
+        }
+    }
+
+    fun updateOrganizeOptions(includeOther: Boolean, includeSubfolders: Boolean) {
+        val current = _organizeState.value as? OrganizeState.Previewing ?: return
+        prepareOrganizeFolderPath(
+            folderPath = current.targetDirPath,
+            includeOther = includeOther,
+            includeSubfolders = includeSubfolders
+        )
+    }
+
+    fun confirmOrganize(
+        plan: OrganizePlan,
+        includeOther: Boolean,
+        includeSubfolders: Boolean
+    ) {
+        organizePreviewJob?.cancel()
+        if (plan.items.isEmpty()) {
+            _organizeState.value = OrganizeState.Idle
+            showMessage("Nothing to organize")
+            return
+        }
+        val targetPath = plan.targetDirPath
+        organizeJob?.cancel()
+        organizeJob = viewModelScope.launch {
+            val effectivePlan = if (plan.includeOther == includeOther && plan.includeSubfolders == includeSubfolders) {
+                plan
+            } else {
+                FolderOrganizer.buildPlan(
+                    targetDir = File(targetPath),
+                    nestedDocuments = plan.nestedDocuments,
+                    includeOther = includeOther,
+                    includeSubfolders = includeSubfolders
+                )
+            }
+            if (effectivePlan.items.isEmpty()) {
+                _organizeState.value = OrganizeState.Idle
+                showMessage("Nothing to organize")
+                return@launch
+            }
+
+            _organizeState.value = OrganizeState.Running(
+                targetDirPath = targetPath,
+                processed = 0,
+                total = effectivePlan.items.size
+            )
+            val result = FolderOrganizer.applyPlan(
+                plan = effectivePlan,
+                context = container.appContext,
+                isCancelled = { !isActive }
+            ) { done, total ->
+                if (_organizeState.value is OrganizeState.Running) {
+                    _organizeState.value = OrganizeState.Running(
+                        targetDirPath = targetPath,
+                        processed = done,
+                        total = total
+                    )
+                }
+            }
+
+            _organizeState.value = OrganizeState.Done(
+                targetDirPath = targetPath,
+                movedCount = result.entries.size,
+                failedCount = result.failedCount
+            )
+            if (result.entries.isNotEmpty()) {
+                lastOrganizedScanPaths = result.entries.flatMap { listOf(it.originalPath, it.destinationPath) }
+                container.undoManager.record(
+                    UndoableOperation.Organize(
+                        targetDirPath = targetPath,
+                        entries = result.entries,
+                        createdDirs = result.createdDirs
+                    )
+                )
+                val movedLabel = if (result.entries.size == 1) "1 file" else "${result.entries.size} files"
+                val suffix = when {
+                    result.cancelled -> " (cancelled)"
+                    result.failedCount > 0 -> " (${result.failedCount} failed)"
+                    else -> ""
+                }
+                showUndoSnackbar("Organized $movedLabel$suffix")
+                refreshAllPanes()
+            } else if (result.cancelled) {
+                showMessage("Organize cancelled")
+            } else if (result.failedCount > 0) {
+                showMessage("Could not organize files (${result.failedCount} failed)")
+            } else {
+                showMessage("No files were moved")
+            }
+            delay(350)
+            if (_organizeState.value is OrganizeState.Done) {
+                _organizeState.value = OrganizeState.Idle
+            }
+        }
+    }
+
+    fun cancelOrganize() {
+        organizePreviewJob?.cancel()
+        organizePreviewJob = null
+        organizeJob?.cancel()
+        organizeJob = null
+        _organizeState.value = OrganizeState.Idle
+    }
+
+    fun undoLastOrganize() {
+        undoLastOperation()
+    }
+
     fun prepareOrganizePlan() {
         viewModelScope.launch {
             val plan = DownloadOrganizer.buildPlan()
@@ -1853,13 +2066,22 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         }
         viewModelScope.launch {
             _organizeDownloadsState.value = OrganizeDownloadsState.Running(0, plan.items.size)
-            val entries = DownloadOrganizer.applyPlan(plan, context = container.appContext) { done, total ->
+            val result = FolderOrganizer.applyPlan(plan, context = container.appContext) { done, total ->
                 _organizeDownloadsState.value = OrganizeDownloadsState.Running(done, total)
             }
-            _organizeDownloadsState.value = OrganizeDownloadsState.Done(entries.size)
-            if (entries.isNotEmpty()) {
-                container.undoManager.record(UndoableOperation.Move(entries))
-                showUndoSnackbar(if (entries.size == 1) "Moved 1 file" else "Moved ${entries.size} files")
+            _organizeDownloadsState.value = OrganizeDownloadsState.Done(result.entries.size)
+            if (result.entries.isNotEmpty()) {
+                lastOrganizedScanPaths = result.entries.flatMap { listOf(it.originalPath, it.destinationPath) }
+                container.undoManager.record(
+                    UndoableOperation.Organize(
+                        targetDirPath = plan.targetDirPath,
+                        entries = result.entries,
+                        createdDirs = result.createdDirs
+                    )
+                )
+                showUndoSnackbar(
+                    if (result.entries.size == 1) "Organized 1 file" else "Organized ${result.entries.size} files"
+                )
                 refreshAllPanes()
             } else {
                 showMessage("No files were moved")
@@ -1875,6 +2097,8 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
 
     override fun onCleared() {
         super.onCleared()
+        organizePreviewJob?.cancel()
+        organizeJob?.cancel()
         FileOperationService.onTransferCompletedCallback = null
         FileOperationService.onCloudTransferFinishedCallback = null
     }

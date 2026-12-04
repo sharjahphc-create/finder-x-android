@@ -114,6 +114,8 @@ fun FinderTopBar(
     onToggleDualPane: () -> Unit, onOpenSearch: () -> Unit, onCreateNew: () -> Unit,
     onPaste: () -> Unit, onToggleHidden: () -> Unit, onSortChange: (SortField, SortOrder) -> Unit,
     onFolderIconScaleChange: (Float) -> Unit = {},
+    showOrganizeFolder: Boolean = false,
+    onOrganizeFolder: () -> Unit = {},
     onBookmarkCurrent: () -> Unit, onRefresh: () -> Unit
 ) {
     val finderColors = LocalFinderColors.current
@@ -532,6 +534,14 @@ fun FinderTopBar(
                     onClick = { showOverflow = false; onToggleHidden() },
                     modifier = Modifier.tvDialogInitialFocus().tvFocusRing(RoundedCornerShape(6.dp))
                 )
+                if (showOrganizeFolder) {
+                    DropdownMenuItem(
+                        text = { Text("Organize this folder") },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) },
+                        onClick = { showOverflow = false; onOrganizeFolder() },
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
+                    )
+                }
                 DropdownMenuItem(
                     text = { Text("Bookmark This Folder") },
                     onClick = { showOverflow = false; onBookmarkCurrent() },

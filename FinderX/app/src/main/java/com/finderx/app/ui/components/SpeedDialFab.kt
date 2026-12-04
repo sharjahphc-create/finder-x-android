@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Dns
@@ -55,10 +56,12 @@ import com.finderx.app.ui.tv.tvScaled
 fun SpeedDialFab(
     expanded: Boolean,
     showNewFile: Boolean,
+    showOrganizeFolder: Boolean = false,
     onToggleExpanded: () -> Unit,
     onNewFolder: () -> Unit,
     onNewFile: () -> Unit,
     onNewConnection: () -> Unit,
+    onOrganizeFolder: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val isTv = LocalIsTv.current
@@ -103,6 +106,15 @@ fun SpeedDialFab(
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(if (isTv) 10.dp else 8.dp)
             ) {
+                if (showOrganizeFolder) {
+                    SpeedDialMenuPill(
+                        label = "Organize this folder",
+                        icon = Icons.AutoMirrored.Outlined.DriveFileMove,
+                        focusKey = "speed_dial_organize_folder",
+                        isInitialTvFocus = false,
+                        onClick = onOrganizeFolder
+                    )
+                }
                 SpeedDialMenuPill(
                     label = "New connection",
                     icon = Icons.Outlined.Dns,

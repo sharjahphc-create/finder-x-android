@@ -1,6 +1,7 @@
 package com.finderx.app.data.local
 
 import com.finderx.app.data.model.RecycleBinItem
+import com.finderx.app.data.tools.FolderOrganizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -132,6 +133,19 @@ sealed class UndoableOperation {
         override val label: String
             get() = "Extract ${File(archivePath).name}"
     }
+
+    data class Organize(
+        val targetDirPath: String,
+        val entries: List<MoveEntry>,
+        val createdDirs: List<String>
+    ) : UndoableOperation() {
+        override val label: String
+            get() = if (entries.size == 1) {
+                "Organize 1 file"
+            } else {
+                "Organize ${entries.size} files"
+            }
+    }
 }
 
 class UndoManager(
@@ -223,6 +237,7 @@ class UndoManager(
         is UndoableOperation.Move -> undoMove(op)
         is UndoableOperation.RecycleDelete -> undoRecycleDelete(op)
         is UndoableOperation.Extract -> undoExtract(op)
+        is UndoableOperation.Organize -> undoOrganize(op)
     }
 
     private suspend fun executeRedo(op: UndoableOperation): InternalOutcome = when (op) {
@@ -232,6 +247,7 @@ class UndoManager(
         is UndoableOperation.Move -> redoMove(op)
         is UndoableOperation.RecycleDelete -> redoRecycleDelete(op)
         is UndoableOperation.Extract -> redoExtract(op)
+        is UndoableOperation.Organize -> redoOrganize(op)
     }
 
     private fun undoCreate(op: UndoableOperation.Create): InternalOutcome {
@@ -529,6 +545,67 @@ class UndoManager(
             return InternalOutcome.Conflict("Cannot redo extract: no files extracted")
         }
         return InternalOutcome.Ok(op.copy(entries = created), "Redid ${op.label}")
+    }
+
+    private suspend fun undoOrganize(op: UndoableOperation.Organize): InternalOutcome {
+        val result = FolderOrganizer.undoOrganize(
+            entries = op.entries,
+            createdDirs = op.createdDirs,
+            context = null
+        )
+        if (result.restoredCount == 0) {
+            val skippedLabel = if (result.skippedCount == 1) "1 file" else "${result.skippedCount} files"
+            return InternalOutcome.Conflict("$skippedLabel could not be restored")
+        }
+        val restoredLabel = if (result.restoredCount == 1) "1 file" else "${result.restoredCount} files"
+        val message = if (result.skippedCount > 0) {
+            val skippedLabel = if (result.skippedCount == 1) "1 file" else "${result.skippedCount} files"
+            "Restored $restoredLabel. $skippedLabel could not be restored"
+        } else {
+            "Restored $restoredLabel"
+        }
+        return InternalOutcome.Ok(op, message)
+    }
+
+    private fun redoOrganize(op: UndoableOperation.Organize): InternalOutcome {
+        val refreshed = mutableListOf<MoveEntry>()
+        val recreatedDirs = LinkedHashSet<String>()
+        var skipped = 0
+        for (entry in op.entries) {
+            val original = File(entry.originalPath)
+            val destination = File(entry.destinationPath)
+            if (!original.exists() || !original.isFile || destination.exists()) {
+                skipped++
+                continue
+            }
+            if (hasFileChanged(original, entry.expectedSize, entry.expectedModifiedMs)) {
+                skipped++
+                continue
+            }
+            val destParent = destination.parentFile
+            val parentExisted = destParent?.exists() == true
+            if (!moveFileOrDir(original, destination)) {
+                skipped++
+                continue
+            }
+            if (!parentExisted && destParent != null && destParent.exists()) {
+                recreatedDirs += destParent.absolutePath
+            }
+            refreshed += entry.copy(
+                expectedSize = if (destination.isFile) destination.length() else 0L,
+                expectedModifiedMs = destination.lastModified()
+            )
+        }
+        if (refreshed.isEmpty()) {
+            return InternalOutcome.Conflict("Cannot redo organize: files were moved or modified")
+        }
+        val mergedDirs = (op.createdDirs + recreatedDirs).distinct()
+        val msg = if (skipped > 0) {
+            "Re-organized ${refreshed.size} files ($skipped skipped)"
+        } else {
+            "Re-organized ${refreshed.size} ${if (refreshed.size == 1) "file" else "files"}"
+        }
+        return InternalOutcome.Ok(op.copy(entries = refreshed, createdDirs = mergedDirs), msg)
     }
 
     private fun hasFileChanged(file: File, expectedSize: Long, expectedModifiedMs: Long): Boolean {

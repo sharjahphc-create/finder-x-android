@@ -32,6 +32,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Archive
@@ -146,6 +147,8 @@ fun FilePaneView(
     onOpenAs: (FileItem, ViewerType) -> Unit,
     onCreateShortcut: (FileItem) -> Unit,
     onSetTag: (FileItem, TagColor?) -> Unit,
+    canOrganizeFolder: (FileItem) -> Boolean = { false },
+    onOrganizeFolder: (FileItem) -> Unit = {},
     onDropPathsHere: (List<String>) -> Unit,
     onListDirectorySync: suspend (String) -> List<FileItem>,
     modifier: Modifier = Modifier
@@ -435,7 +438,9 @@ fun FilePaneView(
                                     onOpenWith = { onOpenWith(item) },
                                     onOpenAs = { t -> onOpenAs(item, t) },
                                     onCreateShortcut = { onCreateShortcut(item) },
-                                    onSetTag = { tag -> onSetTag(item, tag) }
+                                    onSetTag = { tag -> onSetTag(item, tag) },
+                                    showOrganizeFolder = item.isDirectory && canOrganizeFolder(item),
+                                    onOrganizeFolder = { onOrganizeFolder(item) }
                                 )
                             }
                         }
@@ -485,7 +490,9 @@ fun FilePaneView(
                                     onOpenWith = { onOpenWith(item) },
                                     onOpenAs = { t -> onOpenAs(item, t) },
                                     onCreateShortcut = { onCreateShortcut(item) },
-                                    onSetTag = { tag -> onSetTag(item, tag) }
+                                    onSetTag = { tag -> onSetTag(item, tag) },
+                                    showOrganizeFolder = item.isDirectory && canOrganizeFolder(item),
+                                    onOrganizeFolder = { onOrganizeFolder(item) }
                                 )
                                 HorizontalDivider(
                                     thickness = 0.5.dp,
@@ -628,7 +635,9 @@ private fun FileListRow(
     onOpenWith: () -> Unit,
     onOpenAs: (ViewerType) -> Unit,
     onCreateShortcut: () -> Unit,
-    onSetTag: (TagColor?) -> Unit
+    onSetTag: (TagColor?) -> Unit,
+    showOrganizeFolder: Boolean = false,
+    onOrganizeFolder: () -> Unit = {}
 ) {
     val finderColors = LocalFinderColors.current
     var showMenu by remember { mutableStateOf(false) }
@@ -794,7 +803,9 @@ private fun FileListRow(
                     onOpenWith = onOpenWith,
                     onOpenAs = onOpenAs,
                     onCreateShortcut = onCreateShortcut,
-                    onSetTag = onSetTag
+                    onSetTag = onSetTag,
+                    showOrganizeFolder = showOrganizeFolder,
+                    onOrganizeFolder = onOrganizeFolder
                 )
             }
         }
@@ -820,7 +831,9 @@ private fun FileListRow(
                     onOpenWith = onOpenWith,
                     onOpenAs = onOpenAs,
                     onCreateShortcut = onCreateShortcut,
-                    onSetTag = onSetTag
+                    onSetTag = onSetTag,
+                    showOrganizeFolder = showOrganizeFolder,
+                    onOrganizeFolder = onOrganizeFolder
                 )
             }
         }
@@ -853,7 +866,9 @@ private fun FileGridCell(
     onOpenWith: () -> Unit,
     onOpenAs: (ViewerType) -> Unit,
     onCreateShortcut: () -> Unit,
-    onSetTag: (TagColor?) -> Unit
+    onSetTag: (TagColor?) -> Unit,
+    showOrganizeFolder: Boolean = false,
+    onOrganizeFolder: () -> Unit = {}
 ) {
     val finderColors = LocalFinderColors.current
     var showMenu by remember { mutableStateOf(false) }
@@ -1003,7 +1018,9 @@ private fun FileGridCell(
                     onOpenWith = onOpenWith,
                     onOpenAs = onOpenAs,
                     onCreateShortcut = onCreateShortcut,
-                    onSetTag = onSetTag
+                    onSetTag = onSetTag,
+                    showOrganizeFolder = showOrganizeFolder,
+                    onOrganizeFolder = onOrganizeFolder
                 )
             }
             Spacer(Modifier.height(6.dp))
@@ -1056,7 +1073,9 @@ private fun ItemContextMenu(
     onOpenWith: () -> Unit,
     onOpenAs: (ViewerType) -> Unit,
     onCreateShortcut: () -> Unit,
-    onSetTag: (TagColor?) -> Unit
+    onSetTag: (TagColor?) -> Unit,
+    showOrganizeFolder: Boolean = false,
+    onOrganizeFolder: () -> Unit = {}
 ) {
     val itemMod = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
@@ -1080,6 +1099,14 @@ private fun ItemContextMenu(
             onClick = { onDismiss(); onToggleSelect() },
             modifier = itemMod
         )
+        if (item.isDirectory && showOrganizeFolder) {
+            DropdownMenuItem(
+                text = { Text("Organize this folder") },
+                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null) },
+                onClick = { onDismiss(); onOrganizeFolder() },
+                modifier = itemMod
+            )
+        }
         if (!item.isDirectory) {
             DropdownMenuItem(text = { Text("Open With...") }, leadingIcon = { Icon(Icons.Outlined.OpenInNew, null) }, onClick = { onDismiss(); onOpenWith() }, modifier = itemMod)
             DropdownMenuItem(text = { Text("Edit as Text / Code") }, onClick = { onDismiss(); onOpenAs(ViewerType.CODE_EDITOR) }, modifier = itemMod)
