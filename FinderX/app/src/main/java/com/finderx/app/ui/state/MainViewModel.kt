@@ -906,19 +906,23 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
 
     fun wifiShareIncomingFiles(files: List<IncomingExternalFile>) {
         _incomingFileRequest.value = null
-        val items = files.mapNotNull { inc ->
-            val f = File(inc.stagedPath)
-            if (!f.exists()) return@mapNotNull null
-            container.fileSystemRepository.toFileItem(f, null).copy(
-                name = inc.displayName,
-                mimeType = inc.mimeType.ifBlank { container.fileSystemRepository.guessMimeType(inc.displayName) }
-            )
+        viewModelScope.launch(Dispatchers.IO) {
+            val items = files.mapNotNull { inc ->
+                val f = File(inc.stagedPath)
+                if (!f.exists()) return@mapNotNull null
+                container.fileSystemRepository.toFileItem(f, null).copy(
+                    name = inc.displayName,
+                    mimeType = inc.mimeType.ifBlank { container.fileSystemRepository.guessMimeType(inc.displayName) }
+                )
+            }
+            withContext(Dispatchers.Main) {
+                if (items.isEmpty()) {
+                    showMessage("No incoming files available to share")
+                    return@withContext
+                }
+                startWifiShareWithItems(items)
+            }
         }
-        if (items.isEmpty()) {
-            showMessage("No incoming files available to share")
-            return
-        }
-        startWifiShareWithItems(items)
     }
 
     fun saveIncomingFiles(
@@ -1699,14 +1703,19 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
             _currentSection.value = AppSection.WIFI_SHARE
             return
         }
-        container.wifiShareEngine.enqueueFileItems(items, replaceExisting = true)
-        container.wifiShareEngine.startSending().fold(
-            onSuccess = { url -> showMessage("Wi-Fi Share ready at $url") },
-            onFailure = { showMessage(it.message ?: "Unable to start Wi-Fi Share") }
-        )
-        clearSelection(PaneId.LEFT)
-        clearSelection(PaneId.RIGHT)
-        _currentSection.value = AppSection.WIFI_SHARE
+        viewModelScope.launch(Dispatchers.IO) {
+            container.wifiShareEngine.enqueueFileItems(items, replaceExisting = true)
+            val res = container.wifiShareEngine.startSending()
+            withContext(Dispatchers.Main) {
+                res.fold(
+                    onSuccess = { url -> showMessage("Wi-Fi Share ready at $url") },
+                    onFailure = { showMessage(it.message ?: "Unable to start Wi-Fi Share") }
+                )
+                clearSelection(PaneId.LEFT)
+                clearSelection(PaneId.RIGHT)
+                _currentSection.value = AppSection.WIFI_SHARE
+            }
+        }
     }
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         viewModelScope.launch {

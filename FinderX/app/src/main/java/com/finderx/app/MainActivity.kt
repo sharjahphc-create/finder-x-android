@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Parcelable
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.view.KeyEvent
@@ -208,110 +209,131 @@ class MainActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private fun extractIncomingUris(intent: Intent): List<Uri> {
+        val uris = LinkedHashSet<Uri>()
+
+        // 1. ClipData items (standard, carries read permission flags in modern Android)
+        runCatching {
+            intent.clipData?.let { clip ->
+                for (i in 0 until clip.itemCount) {
+                    clip.getItemAt(i)?.uri?.let { uris.add(it) }
+                }
+            }
+        }
+
+        // 2. EXTRA_STREAM as single Parcelable or Uri (with fallback across API versions)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+            }
+        }.getOrNull()?.let { uris.add(it) }
+
+        // 3. EXTRA_STREAM as ParcelableArrayList (Tiramisu typed)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+        }.getOrNull()?.forEach { it?.let { uris.add(it) } }
+
+        // 4. EXTRA_STREAM as untyped ArrayList or Parcelable array (handles edge-case share implementations)
+        runCatching {
+            val raw = intent.extras?.get(Intent.EXTRA_STREAM)
+            when (raw) {
+                is Uri -> uris.add(raw)
+                is Iterable<*> -> {
+                    raw.forEach { item ->
+                        (item as? Uri)?.let { uris.add(it) }
+                            ?: (item as? String)?.let { s -> runCatching { Uri.parse(s) }.getOrNull()?.let { uris.add(it) } }
+                    }
+                }
+                is Array<*> -> {
+                    raw.forEach { item ->
+                        (item as? Uri)?.let { uris.add(it) }
+                    }
+                }
+                is String -> {
+                    runCatching { Uri.parse(raw) }.getOrNull()?.let { uris.add(it) }
+                }
+            }
+        }
+
+        // 5. Intent data fallback
+        runCatching {
+            intent.data?.let { uris.add(it) }
+        }
+
+        return uris.toList()
+    }
+
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
 
-        val shortcutPath = intent.getStringExtra(EXTRA_SHORTCUT_PATH)
-        if (!shortcutPath.isNullOrBlank()) {
-            onboardingBypassed = true
-            val isDir = intent.getBooleanExtra(EXTRA_SHORTCUT_IS_DIR, true)
-            if (isDir) viewModel.navigateActivePane(shortcutPath) else viewModel.openFileFromPath(shortcutPath)
-            return
-        }
+        runCatching {
+            val shortcutPath = runCatching { intent.getStringExtra(EXTRA_SHORTCUT_PATH) }.getOrNull()
+            if (!shortcutPath.isNullOrBlank()) {
+                onboardingBypassed = true
+                val isDir = runCatching { intent.getBooleanExtra(EXTRA_SHORTCUT_IS_DIR, true) }.getOrDefault(true)
+                if (isDir) viewModel.navigateActivePane(shortcutPath) else viewModel.openFileFromPath(shortcutPath)
+                return
+            }
 
-        when (intent.action) {
-            Intent.ACTION_VIEW, Intent.ACTION_EDIT -> {
-                val dataUri = intent.data
-                if (dataUri != null && dataUri.scheme.equals(CloudOAuthHelper.OAUTH_CALLBACK_SCHEME, ignoreCase = true)) {
-                    onboardingBypassed = true
-                    viewModel.handleCloudOAuthRedirect(dataUri.toString())
-                    return
-                }
-                val mime = intent.type.orEmpty()
-                if (mime == "resource/folder" || mime == "vnd.android.document/directory") {
-                    val dirPath = dataUri?.takeIf { it.scheme == "file" }?.path
-                        ?: intent.getStringExtra("org.openintents.extra.ABSOLUTE_PATH")
-                    if (!dirPath.isNullOrBlank() && File(dirPath).isDirectory) {
+            when (intent.action) {
+                Intent.ACTION_VIEW, Intent.ACTION_EDIT -> {
+                    val dataUri = intent.data
+                    if (dataUri != null && dataUri.scheme.equals(CloudOAuthHelper.OAUTH_CALLBACK_SCHEME, ignoreCase = true)) {
                         onboardingBypassed = true
-                        viewModel.navigateActivePane(dirPath)
+                        viewModel.handleCloudOAuthRedirect(dataUri.toString())
                         return
                     }
-                }
-                if (dataUri != null && dataUri.scheme == "file") {
-                    val file = dataUri.path?.let { File(it) }
-                    if (file != null && file.isDirectory) {
+                    val mime = intent.type.orEmpty()
+                    if (mime == "resource/folder" || mime == "vnd.android.document/directory") {
+                        val dirPath = dataUri?.takeIf { it.scheme == "file" }?.path
+                            ?: runCatching { intent.getStringExtra("org.openintents.extra.ABSOLUTE_PATH") }.getOrNull()
+                        if (!dirPath.isNullOrBlank() && File(dirPath).isDirectory) {
+                            onboardingBypassed = true
+                            viewModel.navigateActivePane(dirPath)
+                            return
+                        }
+                    }
+                    if (dataUri != null && dataUri.scheme == "file") {
+                        val file = dataUri.path?.let { File(it) }
+                        if (file != null && file.isDirectory) {
+                            onboardingBypassed = true
+                            viewModel.navigateActivePane(file.absolutePath)
+                            return
+                        }
+                    }
+                    val uris = extractIncomingUris(intent)
+                    if (uris.isNotEmpty()) {
                         onboardingBypassed = true
-                        viewModel.navigateActivePane(file.absolutePath)
-                        return
+                        stageAndPresentIncomingUris(uris, intent.type, preferSaveAs = false)
                     }
                 }
-                val uris = buildList {
-                    dataUri?.let { add(it) }
-                    if (isEmpty()) {
-                        intent.clipData?.let { clip ->
-                            for (i in 0 until clip.itemCount) {
-                                clip.getItemAt(i)?.uri?.let { add(it) }
-                            }
-                        }
-                    }
-                }
-                if (uris.isNotEmpty()) {
-                    onboardingBypassed = true
-                    stageAndPresentIncomingUris(uris, intent.type, preferSaveAs = false)
-                }
-            }
 
-            Intent.ACTION_SEND -> {
-                val streamUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
-                }
-                val uris = buildList {
-                    streamUri?.let { add(it) }
-                    if (isEmpty()) {
-                        intent.clipData?.let { clip ->
-                            for (i in 0 until clip.itemCount) {
-                                clip.getItemAt(i)?.uri?.let { add(it) }
-                            }
-                        }
-                    }
-                }
-                if (uris.isNotEmpty()) {
-                    onboardingBypassed = true
-                    stageAndPresentIncomingUris(uris, intent.type, preferSaveAs = true)
-                } else {
-                    val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
-                    if (!sharedText.isNullOrBlank()) {
+                Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
+                    val uris = extractIncomingUris(intent)
+                    if (uris.isNotEmpty()) {
                         onboardingBypassed = true
-                        val subject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
-                        stageAndPresentSharedText(sharedText, subject)
-                    }
-                }
-            }
-
-            Intent.ACTION_SEND_MULTIPLE -> {
-                val streamUris: List<Uri> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
-                }
-                val uris = streamUris.ifEmpty {
-                    buildList {
-                        intent.clipData?.let { clip ->
-                            for (i in 0 until clip.itemCount) {
-                                clip.getItemAt(i)?.uri?.let { add(it) }
-                            }
+                        stageAndPresentIncomingUris(uris, intent.type, preferSaveAs = true)
+                    } else if (intent.action == Intent.ACTION_SEND) {
+                        val sharedText = runCatching { intent.getStringExtra(Intent.EXTRA_TEXT) }.getOrNull()
+                        if (!sharedText.isNullOrBlank()) {
+                            onboardingBypassed = true
+                            val subject = runCatching { intent.getStringExtra(Intent.EXTRA_SUBJECT) }.getOrNull()
+                            stageAndPresentSharedText(sharedText, subject)
                         }
                     }
                 }
-                if (uris.isNotEmpty()) {
-                    onboardingBypassed = true
-                    stageAndPresentIncomingUris(uris, intent.type, preferSaveAs = true)
-                }
             }
+        }.onFailure { err ->
+            android.util.Log.e("MainActivity", "Failed to handle incoming intent", err)
+            viewModel.showMessage("Unable to process shared content: ${err.message ?: "Unknown error"}")
         }
     }
 
@@ -362,13 +384,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun prepareIncomingStagingDir(): File {
         val root = File(cacheDir, "incoming_external")
-        if (root.exists()) {
-            val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
-            root.listFiles()?.forEach { child ->
-                if (child.lastModified() < cutoff) child.deleteRecursively()
+        runCatching {
+            if (root.exists()) {
+                val cutoff = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+                root.listFiles()?.forEach { child ->
+                    if (child.lastModified() < cutoff) child.deleteRecursively()
+                }
             }
         }
-        return File(root, System.currentTimeMillis().toString()).apply { mkdirs() }
+        val target = File(root, System.currentTimeMillis().toString())
+        runCatching { target.mkdirs() }
+        return target
     }
 
     private fun stageIncomingUri(uri: Uri, batchDir: File, fallbackMime: String?): IncomingExternalFile? {
@@ -410,21 +436,23 @@ class MainActivity : AppCompatActivity() {
             target = appContainer.fileSystemRepository.resolveUniqueFile(batchDir, safeName)
         }
 
-        val copied = if (uri.scheme == "file") {
-            val src = uri.path?.let { File(it) }
-            if (src != null && src.exists() && src.isFile) {
-                src.inputStream().use { inp -> target.outputStream().use { out -> inp.copyTo(out, 64 * 1024) } }
-                true
-            } else false
-        } else {
-            contentResolver.openInputStream(uri)?.use { inp ->
-                target.outputStream().use { out -> inp.copyTo(out, 64 * 1024) }
-                true
-            } ?: false
-        }
+        val copied = runCatching {
+            if (uri.scheme == "file") {
+                val src = uri.path?.let { File(it) }
+                if (src != null && src.exists() && src.isFile) {
+                    src.inputStream().use { inp -> target.outputStream().use { out -> inp.copyTo(out, 64 * 1024) } }
+                    true
+                } else false
+            } else {
+                contentResolver.openInputStream(uri)?.use { inp ->
+                    target.outputStream().use { out -> inp.copyTo(out, 64 * 1024) }
+                    true
+                } ?: false
+            }
+        }.getOrDefault(false)
 
         if (!copied) {
-            target.delete()
+            runCatching { target.delete() }
             return null
         }
 

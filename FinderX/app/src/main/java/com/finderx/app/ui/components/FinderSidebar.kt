@@ -101,6 +101,7 @@ fun FinderSidebar(
             }
             .verticalScroll(rememberScrollState())
             .padding(horizontal = if (isTv) 14.dp else 10.dp, vertical = if (isTv) 14.dp else 12.dp)
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()

@@ -41,6 +41,17 @@
 -keep class com.finderx.app.data.network.FtpTlsCertificateManager$** { *; }
 -keep class com.finderx.app.data.network.WebFsServerEngine { *; }
 -keep class com.finderx.app.data.network.WebFsServerEngine$** { *; }
+-keep class com.finderx.app.data.network.WifiShareEngine { *; }
+-keep class com.finderx.app.data.network.WifiShareEngine$** { *; }
+-keep class com.finderx.app.data.network.WifiShareState { *; }
+-keep class com.finderx.app.data.network.WifiShareState$** { *; }
+-keep class com.finderx.app.data.network.WifiShareMode { *; }
+-keep class com.finderx.app.data.network.ShareQueueItem { *; }
+-keep class com.finderx.app.data.network.ShareQueueItemProgress { *; }
+-keep class com.finderx.app.data.network.NearbyShareDevice { *; }
+-keep class com.finderx.app.data.network.PairedDevice { *; }
+-keep class com.finderx.app.data.network.PairingAuthCrypto { *; }
+-keep class com.finderx.app.data.network.PairingAuthCrypto$** { *; }
 -keep class com.finderx.app.data.cloud.** { *; }
 -keep class com.finderx.app.data.model.** { *; }
 -keep class androidx.browser.** { *; }

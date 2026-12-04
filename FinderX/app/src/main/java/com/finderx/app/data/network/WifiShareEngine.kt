@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -357,7 +358,9 @@ class WifiShareEngine(
     fun ensureTvBackgroundHostIfPaired() {
         if (!isTvDevice) return
         if (credentialStore.pairedDevices.value.isNotEmpty() && _state.value.mode == WifiShareMode.IDLE) {
-            startReceivingHost()
+            scope.launch {
+                startReceivingHost()
+            }
         }
     }
 
@@ -452,7 +455,11 @@ class WifiShareEngine(
         beaconJob = null
         activeStatusStreams.values.flatten().forEach { runCatching { it.close() } }
         activeStatusStreams.clear()
-        runCatching { httpd?.stop() }
+        runCatching {
+            runBlocking(Dispatchers.IO) {
+                httpd?.stop()
+            }
+        }
         httpd = null
         _state.update {
             it.copy(
@@ -1141,38 +1148,40 @@ class WifiShareEngine(
     }
 
     private fun startHttpServer(mode: WifiShareMode, pin: String): Result<String> = runCatching {
-        var chosenPort = WifiShareState.DEFAULT_PORT
-        var startedServer: ShareHttpServer? = null
-        for (candidate in listOf(WifiShareState.DEFAULT_PORT, 48922, 48925, 0)) {
-            try {
-                val srv = ShareHttpServer(candidate)
-                srv.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
-                chosenPort = srv.listeningPort
-                startedServer = srv
-                break
-            } catch (_: Exception) {
-                // try next port
+        runBlocking(Dispatchers.IO) {
+            var chosenPort = WifiShareState.DEFAULT_PORT
+            var startedServer: ShareHttpServer? = null
+            for (candidate in listOf(WifiShareState.DEFAULT_PORT, 48922, 48925, 0)) {
+                try {
+                    val srv = ShareHttpServer(candidate)
+                    srv.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+                    chosenPort = srv.listeningPort
+                    startedServer = srv
+                    break
+                } catch (_: Exception) {
+                    // try next port
+                }
             }
+            val srv = startedServer ?: error("Unable to bind local Wi-Fi Share port")
+            httpd = srv
+            val ip = FtpServerEngine.resolveLocalIpAddress()
+            val url = "http://$ip:$chosenPort"
+            _state.update { cur ->
+                val updatedQr = if (cur.allowPairing && cur.pairingCode.isNotBlank()) {
+                    buildPairingUriFromUrl(url, cur.deviceName, cur.pairingCode)
+                } else cur.pairingQrUri
+                cur.copy(
+                    mode = mode,
+                    port = chosenPort,
+                    localUrl = url,
+                    pinCode = pin,
+                    pairingQrUri = updatedQr,
+                    statusMessage = if (mode == WifiShareMode.SENDING) "Ready to send on $url" else "Ready to receive on $url"
+                )
+            }
+            startBeaconBroadcast(mode, chosenPort, ip)
+            url
         }
-        val srv = startedServer ?: error("Unable to bind local Wi-Fi Share port")
-        httpd = srv
-        val ip = FtpServerEngine.resolveLocalIpAddress()
-        val url = "http://$ip:$chosenPort"
-        _state.update { cur ->
-            val updatedQr = if (cur.allowPairing && cur.pairingCode.isNotBlank()) {
-                buildPairingUriFromUrl(url, cur.deviceName, cur.pairingCode)
-            } else cur.pairingQrUri
-            cur.copy(
-                mode = mode,
-                port = chosenPort,
-                localUrl = url,
-                pinCode = pin,
-                pairingQrUri = updatedQr,
-                statusMessage = if (mode == WifiShareMode.SENDING) "Ready to send on $url" else "Ready to receive on $url"
-            )
-        }
-        startBeaconBroadcast(mode, chosenPort, ip)
-        url
     }
 
     private fun startBeaconBroadcast(mode: WifiShareMode, port: Int, ip: String) {
@@ -1903,10 +1912,13 @@ class WifiShareEngine(
         }
     }
 
-    private fun computeDirectorySize(dir: File): Long {
+    private fun computeDirectorySize(dir: File, depth: Int = 0): Long {
+        if (depth > 12) return 0L
         var total = 0L
-        dir.listFiles()?.forEach { c ->
-            total += if (c.isDirectory) computeDirectorySize(c) else c.length()
+        runCatching {
+            dir.listFiles()?.forEach { c ->
+                total += if (c.isDirectory) computeDirectorySize(c, depth + 1) else c.length()
+            }
         }
         return total
     }
