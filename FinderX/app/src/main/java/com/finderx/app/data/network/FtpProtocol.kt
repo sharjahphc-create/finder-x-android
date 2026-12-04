@@ -52,7 +52,9 @@ object FtpProtocol {
     }
 
     fun parseCommand(rawLine: String): ParsedCommand? {
-        val line = rawLine.trimEnd('\r', '\n')
+        // Ignore leading whitespace too, otherwise "  mfmt <time> <path>" has its first space at index 0
+        // and the whole line is wrongly treated as one command with no argument.
+        val line = rawLine.trimEnd('\r', '\n').trimStart()
         if (line.isBlank()) return null
         val sp = line.indexOf(' ')
         return if (sp > 0) {
