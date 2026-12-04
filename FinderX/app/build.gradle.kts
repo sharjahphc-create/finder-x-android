@@ -146,6 +146,7 @@ dependencies {
     implementation(libs.jcifs.ng)
     implementation(libs.okhttp)
     implementation(libs.zxing.core)
+    implementation(libs.zxing.android.embedded)
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
 

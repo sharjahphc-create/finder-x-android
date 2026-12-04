@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +24,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +43,11 @@ import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.formatFileSize
 import com.finderx.app.ui.icons.FinderItemIcon
 import com.finderx.app.ui.theme.LocalFinderColors
+import com.finderx.app.ui.tv.LocalIsTv
+import com.finderx.app.ui.tv.TvDimensions
+import com.finderx.app.ui.tv.TvFocusArea
+import com.finderx.app.ui.tv.tvFocusRing
+import com.finderx.app.ui.tv.tvScaled
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -59,6 +64,8 @@ fun MillerColumnsView(
     folderIconScale: Float = 1.0f
 ) {
     val finderColors = LocalFinderColors.current
+    val isTv = LocalIsTv.current
+    val effectiveScale = if (isTv) folderIconScale * TvDimensions.ICON_SCALE else folderIconScale
     var columns by remember(rootPath) { mutableStateOf<List<MillerColumnData>>(emptyList()) }
     var previewFile by remember(rootPath) { mutableStateOf<FileItem?>(null) }
     var loadRequest by remember(rootPath) { mutableStateOf<Pair<Int, String>?>(null) }
@@ -84,8 +91,8 @@ fun MillerColumnsView(
             .fillMaxSize()
             .horizontalScroll(rememberScrollState())
     ) {
-        val colWidthDp = (220f * folderIconScale.coerceIn(0.8f, 1.35f)).toInt().dp
-        val rowIconDp = (22f * folderIconScale.coerceIn(0.65f, 1.85f)).toInt().coerceIn(16, 44).dp
+        val colWidthDp = (220f * effectiveScale.coerceIn(0.8f, 1.45f)).toInt().dp
+        val rowIconDp = (22f * effectiveScale.coerceIn(0.65f, 2.0f)).toInt().coerceIn(16, 48).dp
         columns.forEachIndexed { colIndex, column ->
             LazyColumn(
                 modifier = Modifier
@@ -95,11 +102,17 @@ fun MillerColumnsView(
             ) {
                 items(column.items, key = { it.path }) { item ->
                     val isSelected = column.selectedPath == item.path
+                    val shape = RoundedCornerShape(7.dp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(7.dp))
+                            .clip(shape)
                             .background(if (isSelected) finderColors.selectionTint else Color.Transparent)
+                            .tvFocusRing(
+                                shape = shape,
+                                area = TvFocusArea.CONTENT,
+                                focusKey = "col_${colIndex}_${item.path}"
+                            )
                             .clickable {
                                 if (item.isDirectory) {
                                     loadRequest = colIndex to item.path
@@ -110,7 +123,7 @@ fun MillerColumnsView(
                                     previewFile = item
                                 }
                             }
-                            .padding(horizontal = 8.dp, vertical = 7.dp),
+                            .padding(horizontal = if (isTv) 10.dp else 8.dp, vertical = if (isTv) 10.dp else 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -124,7 +137,7 @@ fun MillerColumnsView(
                             modifier = Modifier.weight(1f)
                         )
                         if (item.isDirectory) {
-                            Icon(Icons.Outlined.ChevronRight, null, tint = finderColors.secondaryText, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Outlined.ChevronRight, null, tint = finderColors.secondaryText, modifier = Modifier.size(16.dp.tvScaled(isTv)))
                         }
                     }
                 }
@@ -137,29 +150,33 @@ fun MillerColumnsView(
             val fmt = remember { SimpleDateFormat("MMM d, yyyy HH:mm", Locale.getDefault()) }
             Column(
                 modifier = Modifier
-                    .width(240.dp)
+                    .width(if (isTv) 280.dp else 240.dp)
                     .fillMaxHeight()
                     .padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Spacer(Modifier.height(12.dp))
-                FinderItemIcon(item = file, size = 72.dp)
+                FinderItemIcon(item = file, size = 72.dp.tvScaled(isTv))
                 Text(file.name, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(file.category.displayName, style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText)
                 Text("Size: ${formatFileSize(file.size)}", style = MaterialTheme.typography.bodySmall)
                 Text("Modified: ${fmt.format(Date(file.lastModified))}", style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText)
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = { onOpenFile(file) }, modifier = Modifier.fillMaxWidth()) { Text("Open") }
-                Button(onClick = { onQuickLook(file) }, modifier = Modifier.fillMaxWidth()) { Text("Quick Look") }
+                Button(
+                    onClick = { onOpenFile(file) },
+                    modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(10.dp))
+                ) { Text("Open") }
+                Button(
+                    onClick = { onQuickLook(file) },
+                    modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(10.dp))
+                ) { Text("Quick Look") }
                 file.path.substringBeforeLast('/').takeIf { it.isNotBlank() }?.let { parent ->
-                    Box(modifier = Modifier.padding(top = 4.dp)) {
-                        Text(
-                            "Open Parent Folder",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable { onNavigateToFolder(parent) }
-                        )
+                    TextButton(
+                        onClick = { onNavigateToFolder(parent) },
+                        modifier = Modifier.fillMaxWidth().tvFocusRing(RoundedCornerShape(10.dp))
+                    ) {
+                        Text("Open Parent Folder")
                     }
                 }
             }

@@ -32,7 +32,7 @@ class AppContainer(val appContext: Context) {
     val archiveManager = ArchiveManager()
     val ftpServerEngine = FtpServerEngine()
     val webFsServerEngine = WebFsServerEngine(appContext)
-    val wifiShareEngine = WifiShareEngine(appContext)
+    val wifiShareEngine = WifiShareEngine(appContext, secureCredentialStore)
     val remoteFileClient = RemoteFileClient()
     val fileToolsEngine = FileToolsEngine(appContext)
     val apkManagerEngine = ApkManagerEngine(appContext)

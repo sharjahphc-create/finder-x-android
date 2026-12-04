@@ -14,6 +14,7 @@ import com.finderx.app.data.local.UndoActionResult
 import com.finderx.app.data.local.UndoState
 import com.finderx.app.data.local.UndoableOperation
 import com.finderx.app.data.model.AppSettings
+import com.finderx.app.data.model.ApkInstallStatus
 import com.finderx.app.data.model.ArchiveFormat
 import com.finderx.app.data.model.BatchRenamePreview
 import com.finderx.app.data.model.BookmarkItem
@@ -22,6 +23,8 @@ import com.finderx.app.data.model.FileCategory
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.FileOperationProgress
 import com.finderx.app.data.model.FileProperties
+import com.finderx.app.data.model.InstalledAppInfo
+import com.finderx.app.data.model.PairedDevice
 import com.finderx.app.data.model.SavedServer
 import com.finderx.app.data.model.SearchQuery
 import com.finderx.app.data.model.SortField
@@ -29,8 +32,14 @@ import com.finderx.app.data.model.SortOrder
 import com.finderx.app.data.model.StorageVolumeInfo
 import com.finderx.app.data.model.TagColor
 import com.finderx.app.data.model.ViewMode
+import com.finderx.app.data.network.ReceivedApkEvent
+import com.finderx.app.data.network.ShareQueueItem
+import com.finderx.app.data.network.WifiShareState
+import com.finderx.app.data.tools.LocalApkFileInfo
 import com.finderx.app.di.AppContainer
+import com.finderx.app.service.ApkInstallResultReceiver
 import com.finderx.app.service.FileOperationService
+import com.finderx.app.ui.tv.DeviceProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -48,11 +57,14 @@ import java.util.UUID
 class MainViewModel(val container: AppContainer) : ViewModel() {
 
     private val primaryRoot = container.fileSystemRepository.getPrimaryStoragePath()
+    val isTv: Boolean = DeviceProfile.isTv(container.appContext)
 
     val settings: StateFlow<AppSettings> = container.settingsRepository.settingsFlow.stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings())
     val bookmarks: StateFlow<List<BookmarkItem>> = container.settingsRepository.bookmarksFlow.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val fileTags: StateFlow<Map<String, TagColor>> = container.settingsRepository.tagsFlow.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
     val savedServers: StateFlow<List<SavedServer>> = container.secureCredentialStore.servers
+    val pairedDevices: StateFlow<List<PairedDevice>> = container.wifiShareEngine.pairedDevices
+    val wifiShareState: StateFlow<WifiShareState> = container.wifiShareEngine.state
     val operationProgress: StateFlow<FileOperationProgress?> = FileOperationService.progress
     val conflictRequest: StateFlow<ConflictRequest?> = FileOperationService.conflictRequest
     val shizukuStatus: StateFlow<ShizukuStatus> = container.shizukuFileHelper.status
@@ -61,8 +73,11 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     private val _storageVolumes = MutableStateFlow<List<StorageVolumeInfo>>(emptyList())
     val storageVolumes: StateFlow<List<StorageVolumeInfo>> = _storageVolumes.asStateFlow()
 
-    private val _currentSection = MutableStateFlow(AppSection.FILES)
+    private val _currentSection = MutableStateFlow(if (isTv) AppSection.TV_HOME else AppSection.FILES)
     val currentSection: StateFlow<AppSection> = _currentSection.asStateFlow()
+
+    private val _wifiSharePreferReceive = MutableStateFlow(false)
+    val wifiSharePreferReceive: StateFlow<Boolean> = _wifiSharePreferReceive.asStateFlow()
 
     private val _dualPaneEnabled = MutableStateFlow(false)
     val dualPaneEnabled: StateFlow<Boolean> = _dualPaneEnabled.asStateFlow()
@@ -103,8 +118,11 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     private val _snackbarNotice = MutableStateFlow<SnackbarNotice?>(null)
     val snackbarNotice: StateFlow<SnackbarNotice?> = _snackbarNotice.asStateFlow()
 
-    private val _pendingApkInstall = MutableStateFlow<FileItem?>(null)
-    val pendingApkInstall: StateFlow<FileItem?> = _pendingApkInstall.asStateFlow()
+    private val _pendingApkInstall = MutableStateFlow<PendingApkInstallRequest?>(null)
+    val pendingApkInstall: StateFlow<PendingApkInstallRequest?> = _pendingApkInstall.asStateFlow()
+
+    private val _receivedApkQueue = MutableStateFlow<List<ReceivedApkEvent>>(emptyList())
+    val receivedApkQueue: StateFlow<List<ReceivedApkEvent>> = _receivedApkQueue.asStateFlow()
 
     private val _incomingFileRequest = MutableStateFlow<IncomingFileRequest?>(null)
     val incomingFileRequest: StateFlow<IncomingFileRequest?> = _incomingFileRequest.asStateFlow()
@@ -115,8 +133,25 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
             viewModelScope.launch { onTransferCompleted(isMove, outcomes) }
         }
         viewModelScope.launch {
+            container.wifiShareEngine.apkReceived.collect { evt ->
+                _receivedApkQueue.update { cur ->
+                    if (cur.any { it.transferId == evt.transferId }) cur else cur + evt
+                }
+            }
+        }
+        viewModelScope.launch {
+            ApkInstallResultReceiver.installOutcomes.collect { outcome ->
+                val tid = outcome.transferId ?: return@collect
+                container.wifiShareEngine.reportApkInstallStatus(
+                    transferId = tid,
+                    status = outcome.status,
+                    reason = outcome.reason
+                )
+            }
+        }
+        viewModelScope.launch {
             val s = container.settingsRepository.settingsFlow.first()
-            _dualPaneEnabled.value = s.dualPaneDefault
+            _dualPaneEnabled.value = if (isTv) false else s.dualPaneDefault
             val leftStart = s.lastLeftPanePath.takeIf { it.isNotBlank() && (it.startsWith("content://") || File(it).exists()) } ?: primaryRoot
             val rightStart = s.lastRightPanePath.takeIf { it.isNotBlank() && (it.startsWith("content://") || File(it).exists()) }
                 ?: File(primaryRoot, "Download").takeIf { it.exists() }?.absolutePath ?: primaryRoot
@@ -128,10 +163,32 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
             _storageVolumes.value = container.fileSystemRepository.getStorageVolumes(s.rootExplorerEnabled, s.shizukuEnabled)
             loadPane(PaneId.LEFT)
             loadPane(PaneId.RIGHT)
+
+            // Keep discovery active for paired TV "TV online" status and auto-reconnect
+            container.wifiShareEngine.startRadar()
+            if (isTv) {
+                container.wifiShareEngine.ensureTvBackgroundHostIfPaired()
+            } else {
+                container.wifiShareEngine.refreshPairedOnlineStatus()
+            }
         }
     }
 
-    fun selectSection(section: AppSection) { _currentSection.value = section; if (section == AppSection.RECENTS) loadRecents() }
+    fun selectSection(section: AppSection) {
+        if (section != AppSection.WIFI_SHARE) _wifiSharePreferReceive.value = false
+        _currentSection.value = section
+        if (section == AppSection.RECENTS) loadRecents()
+    }
+    fun openPrimaryStorage() { navigateActivePane(primaryRoot) }
+    fun openDownloadsFolder() {
+        val dir = File(primaryRoot, "Download").takeIf { it.exists() }?.absolutePath ?: primaryRoot
+        navigateActivePane(dir)
+    }
+    fun openWifiShareReceive() {
+        _wifiSharePreferReceive.value = true
+        _currentSection.value = AppSection.WIFI_SHARE
+    }
+    fun consumeWifiSharePreferReceive() { _wifiSharePreferReceive.value = false }
     fun openTagFilter(tag: TagColor) {
         _currentSection.value = AppSection.TAG_FILTER
         viewModelScope.launch {
@@ -280,23 +337,126 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 
-    fun requestApkInstall(item: FileItem) {
+    fun requestApkInstall(item: FileItem, transferId: String? = null, appName: String = item.name) {
         if (container.shizukuFileHelper.isRestrictedAndroidPath(item.path)) {
             viewModelScope.launch {
                 container.fileSystemRepository.resolveReadableLocalFile(item, settings.value.shizukuEnabled).fold(
                     onSuccess = { staged ->
-                        _pendingApkInstall.value = container.fileSystemRepository.toFileItem(staged, item.tagColor).copy(name = item.name)
+                        val resolved = container.fileSystemRepository.toFileItem(staged, item.tagColor).copy(name = item.name)
+                        _pendingApkInstall.value = PendingApkInstallRequest(resolved, transferId, appName)
                     },
-                    onFailure = { showMessage(it.message ?: "Unable to read APK via Shizuku") }
+                    onFailure = {
+                        if (!transferId.isNullOrBlank()) {
+                            container.wifiShareEngine.reportApkInstallStatus(
+                                transferId,
+                                ApkInstallStatus.FAILED,
+                                it.message ?: "Unable to read APK"
+                            )
+                        }
+                        showMessage(it.message ?: "Unable to read APK via Shizuku")
+                    }
                 )
             }
         } else {
-            _pendingApkInstall.value = item
+            _pendingApkInstall.value = PendingApkInstallRequest(item, transferId, appName)
         }
     }
 
     fun consumePendingApkInstall() {
         _pendingApkInstall.value = null
+    }
+
+    fun acceptReceivedApkInstall(event: ReceivedApkEvent) {
+        _receivedApkQueue.update { it.filterNot { q -> q.transferId == event.transferId } }
+        if (!event.file.exists()) {
+            container.wifiShareEngine.reportApkInstallStatus(
+                event.transferId,
+                ApkInstallStatus.FAILED,
+                "Received APK file missing on TV"
+            )
+            showMessage("Received APK missing: ${event.fileName}")
+            return
+        }
+        container.wifiShareEngine.reportApkInstallStatus(
+            event.transferId,
+            ApkInstallStatus.INSTALLING,
+            "Installing on TV..."
+        )
+        val item = container.fileSystemRepository.toFileItem(event.file, null).copy(
+            name = event.fileName,
+            mimeType = "application/vnd.android.package-archive"
+        )
+        requestApkInstall(item, transferId = event.transferId, appName = event.fileName)
+    }
+
+    fun declineReceivedApkInstall(event: ReceivedApkEvent) {
+        _receivedApkQueue.update { it.filterNot { q -> q.transferId == event.transferId } }
+        container.wifiShareEngine.reportApkInstallStatus(
+            event.transferId,
+            ApkInstallStatus.USER_CANCELLED,
+            "User cancelled on TV"
+        )
+        showMessage("Skipped ${event.fileName}")
+    }
+
+    fun sendAppsToTv(
+        installedApps: List<InstalledAppInfo>,
+        localApks: List<LocalApkFileInfo>,
+        targetPairedTv: PairedDevice? = null
+    ) {
+        if (installedApps.isEmpty() && localApks.isEmpty()) return
+        viewModelScope.launch {
+            showMessage("Preparing ${installedApps.size + localApks.size} app(s) for TV transfer...")
+            val queueItems = mutableListOf<ShareQueueItem>()
+            installedApps.forEach { app ->
+                container.apkManagerEngine.exportForTransfer(app).fold(
+                    onSuccess = { file ->
+                        queueItems += ShareQueueItem(
+                            name = file.name,
+                            path = file.absolutePath,
+                            isDirectory = false,
+                            sizeBytes = file.length(),
+                            isAppPackage = true,
+                            packageName = app.packageName
+                        )
+                    },
+                    onFailure = { err ->
+                        showMessage("Could not bundle ${app.appName}: ${err.message}")
+                    }
+                )
+            }
+            localApks.forEach { apk ->
+                if (apk.file.exists()) {
+                    queueItems += ShareQueueItem(
+                        name = apk.file.name,
+                        path = apk.file.absolutePath,
+                        isDirectory = false,
+                        sizeBytes = apk.sizeBytes,
+                        isAppPackage = true,
+                        packageName = apk.packageName
+                    )
+                }
+            }
+            if (queueItems.isEmpty()) {
+                showMessage("No apps could be prepared for transfer")
+                return@launch
+            }
+            container.wifiShareEngine.enqueueAppTransferFiles(queueItems, replaceExisting = true)
+            _wifiSharePreferReceive.value = false
+            _currentSection.value = AppSection.WIFI_SHARE
+
+            val tvTarget = targetPairedTv ?: container.wifiShareEngine.firstOnlinePairedTv()
+            if (tvTarget != null) {
+                showMessage("Sending ${queueItems.size} app(s) to ${tvTarget.displayName}...")
+                container.wifiShareEngine.sendQueueToPairedDevice(tvTarget).fold(
+                    onSuccess = { count -> showMessage("Sent $count app(s) to ${tvTarget.displayName}") },
+                    onFailure = { err -> showMessage("Send to TV failed: ${err.message}") }
+                )
+            } else {
+                container.wifiShareEngine.startSending()
+                showMessage("Prepared ${queueItems.size} app(s) — select a TV receiver or pair your TV")
+            }
+        }
     }
 
     fun presentIncomingFiles(request: IncomingFileRequest) {
@@ -840,6 +1000,7 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         }
     }
     fun startWifiShareWithItems(items: List<FileItem>) {
+        _wifiSharePreferReceive.value = false
         if (items.isEmpty()) {
             _currentSection.value = AppSection.WIFI_SHARE
             return

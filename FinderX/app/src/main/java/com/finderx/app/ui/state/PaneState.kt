@@ -12,7 +12,7 @@ import java.util.UUID
 enum class PaneId { LEFT, RIGHT }
 
 enum class AppSection(val label: String) {
-    FILES("Files"), RECENTS("Recents"), TAG_FILTER("Tagged"), STORAGE_ANALYZER("Storage Analyzer"),
+    TV_HOME("Home"), FILES("Files"), RECENTS("Recents"), TAG_FILTER("Tagged"), STORAGE_ANALYZER("Storage Analyzer"),
     RECYCLE_BIN("Recycle Bin"), WIFI_SHARE("Wi-Fi Share"), FTP_SERVER("FTP Server"), WEBFS_SERVER("WebFS Server"),
     NETWORK("Network"), TOOLS("Tools"), APK_MANAGER("APK Manager"), SECURE_VAULT("Secure Vault"), SETTINGS("Settings")
 }
@@ -58,4 +58,10 @@ data class SnackbarNotice(
     val actionLabel: String? = null,
     val isUndoAction: Boolean = false,
     val durationMs: Long = 4000L
+)
+
+data class PendingApkInstallRequest(
+    val item: FileItem,
+    val transferId: String? = null,
+    val appName: String = item.name
 )

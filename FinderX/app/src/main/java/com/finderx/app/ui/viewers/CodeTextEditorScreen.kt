@@ -13,11 +13,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FindReplace
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material3.Button
@@ -38,12 +42,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
@@ -52,7 +59,12 @@ import androidx.compose.ui.unit.dp
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.ui.components.MacTrafficLights
 import com.finderx.app.ui.theme.FinderMono
+import com.finderx.app.ui.theme.FinderTvMono
 import com.finderx.app.ui.theme.LocalFinderColors
+import com.finderx.app.ui.tv.LocalIsTv
+import com.finderx.app.ui.tv.TvDimensions
+import com.finderx.app.ui.tv.tvDialogInitialFocus
+import com.finderx.app.ui.tv.tvFocusRing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -65,6 +77,9 @@ fun CodeTextEditorScreen(
     onMessage: (String) -> Unit
 ) {
     val finderColors = LocalFinderColors.current
+    val isTv = LocalIsTv.current
+    val focusManager = LocalFocusManager.current
+    val monoStyle = if (isTv) FinderTvMono else FinderMono
     val scope = rememberCoroutineScope()
     var text by remember(file.path) { mutableStateOf("") }
     var isDirty by remember(file.path) { mutableStateOf(false) }
@@ -93,7 +108,15 @@ fun CodeTextEditorScreen(
         SyntaxHighlightTransformation(file.extension, finderColors.isDark)
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .then(
+                if (isTv) Modifier.padding(horizontal = TvDimensions.overscanHorizontal, vertical = TvDimensions.overscanVertical)
+                else Modifier
+            )
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -102,7 +125,16 @@ fun CodeTextEditorScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            MacTrafficLights(onClose = onClose)
+            if (isTv) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.tvDialogInitialFocus().tvFocusRing(shape = RoundedCornerShape(8.dp))
+                ) {
+                    Icon(Icons.Outlined.Close, "Close")
+                }
+            } else {
+                MacTrafficLights(onClose = onClose)
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "${file.name}${if (isDirty) " •" else ""}",
@@ -118,6 +150,7 @@ fun CodeTextEditorScreen(
             }
             IconButton(
                 enabled = undoStack.isNotEmpty(),
+                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
                 onClick = {
                     if (undoStack.isNotEmpty()) {
                         redoStack.add(text)
@@ -129,6 +162,7 @@ fun CodeTextEditorScreen(
 
             IconButton(
                 enabled = redoStack.isNotEmpty(),
+                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
                 onClick = {
                     if (redoStack.isNotEmpty()) {
                         undoStack.add(text)
@@ -138,11 +172,15 @@ fun CodeTextEditorScreen(
                 }
             ) { Icon(Icons.AutoMirrored.Outlined.Redo, "Redo") }
 
-            IconButton(onClick = { showFindReplace = !showFindReplace }) {
+            IconButton(
+                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
+                onClick = { showFindReplace = !showFindReplace }
+            ) {
                 Icon(Icons.Outlined.FindReplace, "Find and Replace", tint = if (showFindReplace) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
             }
             IconButton(
                 enabled = isDirty,
+                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
                 onClick = {
                     scope.launch {
                         val saved = withContext(Dispatchers.IO) {
@@ -169,10 +207,27 @@ fun CodeTextEditorScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedTextField(value = findQuery, onValueChange = { findQuery = it }, label = { Text("Find") }, singleLine = true, modifier = Modifier.weight(1f))
-                OutlinedTextField(value = replaceQuery, onValueChange = { replaceQuery = it }, label = { Text("Replace") }, singleLine = true, modifier = Modifier.weight(1f))
+                OutlinedTextField(
+                    value = findQuery,
+                    onValueChange = { findQuery = it },
+                    label = { Text("Find") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
+                    modifier = Modifier.weight(1f).tvFocusRing(shape = RoundedCornerShape(8.dp))
+                )
+                OutlinedTextField(
+                    value = replaceQuery,
+                    onValueChange = { replaceQuery = it },
+                    label = { Text("Replace") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                    modifier = Modifier.weight(1f).tvFocusRing(shape = RoundedCornerShape(8.dp))
+                )
                 Button(
                     enabled = findQuery.isNotEmpty(),
+                    modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(20.dp)),
                     onClick = {
                         val count = Regex.escape(findQuery).toRegex().findAll(text).count()
                         if (count > 0) {
@@ -205,7 +260,7 @@ fun CodeTextEditorScreen(
                 // Line numbers gutter
                 Column(
                     modifier = Modifier
-                        .width(48.dp)
+                        .width(if (isTv) 58.dp else 48.dp)
                         .fillMaxHeight()
                         .background(finderColors.chromeSurface)
                         .padding(vertical = 12.dp, horizontal = 6.dp),
@@ -214,7 +269,7 @@ fun CodeTextEditorScreen(
                     val gutterText = remember(lineCount) { (1..lineCount).joinToString("\n") }
                     Text(
                         text = gutterText,
-                        style = FinderMono,
+                        style = monoStyle,
                         color = finderColors.secondaryText
                     )
                 }
@@ -231,12 +286,13 @@ fun CodeTextEditorScreen(
                             isDirty = true
                         }
                     },
-                    textStyle = FinderMono.copy(color = MaterialTheme.colorScheme.onSurface),
+                    textStyle = monoStyle.copy(color = MaterialTheme.colorScheme.onSurface),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     visualTransformation = highlightTransformation,
                     modifier = Modifier
                         .weight(1f)
                         .horizontalScroll(hScroll)
+                        .tvFocusRing(shape = RoundedCornerShape(6.dp))
                         .padding(12.dp)
                 )
             }

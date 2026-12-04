@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Deep macOS Finder Gradient Background -->
+    <path android:pathData="M0,0H320V180H0Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="320"
+                android:endY="180"
+                android:startX="0"
+                android:startY="0"
+                android:type="linear">
+                <item android:color="#FF0D47A1" android:offset="0" />
+                <item android:color="#FF007AFF" android:offset="0.55" />
+                <item android:color="#FF1E88E5" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Subtle Decorative Window Glow -->
+    <path
+        android:fillColor="#1AFFFFFF"
+        android:pathData="M18,16H302C306.4,16 310,19.6 310,24V156C310,160.4 306.4,164 302,164H18C13.6,164 10,160.4 10,156V24C10,19.6 13.6,16 18,16Z" />
+
+    <!-- macOS Traffic Light Dots -->
+    <path
+        android:fillColor="#FFFF5F57"
+        android:pathData="M30,30m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <path
+        android:fillColor="#FFFEBC2E"
+        android:pathData="M45,30m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+    <path
+        android:fillColor="#FF28C840"
+        android:pathData="M60,30m-5,0a5,5 0,1 1,10 0a5,5 0,1 1,-10 0" />
+
+    <!-- Folder Silhouette Back -->
+    <path
+        android:fillColor="#FFB3E5FC"
+        android:pathData="M62,56H98L108,68H154C159.5,68 164,72.5 164,78V130C164,135.5 159.5,140 154,140H62C56.5,140 52,135.5 52,130V66C52,60.5 56.5,56 62,56Z" />
+
+    <!-- Folder Front Flap -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M52,78H164V130C164,135.5 159.5,140 154,140H62C56.5,140 52,135.5 52,130V78Z" />
+
+    <!-- Dual-Pane / X Monogram Accent -->
+    <path
+        android:fillColor="#FF007AFF"
+        android:pathData="M188,68H266C271.5,68 276,72.5 276,78V130C276,135.5 271.5,140 266,140H188C182.5,140 178,135.5 178,130V78C178,72.5 182.5,68 188,68Z"
+        android:strokeColor="#99FFFFFF"
+        android:strokeWidth="2.5" />
+    <path
+        android:pathData="M213,90L241,118M241,90L213,118"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="6.5" />
+</vector>

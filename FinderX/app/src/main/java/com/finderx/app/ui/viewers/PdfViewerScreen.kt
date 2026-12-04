@@ -14,8 +14,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material3.HorizontalDivider
@@ -31,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,7 +47,12 @@ import androidx.compose.ui.unit.dp
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.ui.components.MacTrafficLights
 import com.finderx.app.ui.theme.LocalFinderColors
+import com.finderx.app.ui.tv.LocalIsTv
+import com.finderx.app.ui.tv.TvDimensions
+import com.finderx.app.ui.tv.tvDialogInitialFocus
+import com.finderx.app.ui.tv.tvFocusRing
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -54,6 +64,9 @@ fun PdfViewerScreen(
     onClose: () -> Unit
 ) {
     val finderColors = LocalFinderColors.current
+    val isTv = LocalIsTv.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
     var zoom by remember { mutableFloatStateOf(1f) }
     val renderMutex = remember { Mutex() }
 
@@ -74,7 +87,15 @@ fun PdfViewerScreen(
 
     val pageCount = pdfSession?.second?.pageCount ?: 0
 
-    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .then(
+                if (isTv) Modifier.padding(horizontal = TvDimensions.overscanHorizontal, vertical = TvDimensions.overscanVertical)
+                else Modifier
+            )
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -83,13 +104,46 @@ fun PdfViewerScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            MacTrafficLights(onClose = onClose)
+            if (isTv) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.tvDialogInitialFocus().tvFocusRing(shape = RoundedCornerShape(8.dp))
+                ) {
+                    Icon(Icons.Outlined.Close, "Close")
+                }
+            } else {
+                MacTrafficLights(onClose = onClose)
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(file.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("$pageCount page(s) • ${(zoom * 100).toInt()}%", style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText)
             }
-            IconButton(onClick = { zoom = (zoom - 0.2f).coerceAtLeast(0.6f) }) { Icon(Icons.Outlined.ZoomOut, "Zoom out") }
-            IconButton(onClick = { zoom = (zoom + 0.2f).coerceAtMost(2.4f) }) { Icon(Icons.Outlined.ZoomIn, "Zoom in") }
+            if (pageCount > 1) {
+                IconButton(
+                    enabled = listState.firstVisibleItemIndex > 0,
+                    modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
+                    onClick = {
+                        val target = (listState.firstVisibleItemIndex - 1).coerceAtLeast(0)
+                        scope.launch { listState.animateScrollToItem(target) }
+                    }
+                ) { Icon(Icons.Outlined.ChevronLeft, "Previous page") }
+                IconButton(
+                    enabled = listState.firstVisibleItemIndex < pageCount - 1,
+                    modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
+                    onClick = {
+                        val target = (listState.firstVisibleItemIndex + 1).coerceAtMost(pageCount - 1)
+                        scope.launch { listState.animateScrollToItem(target) }
+                    }
+                ) { Icon(Icons.Outlined.ChevronRight, "Next page") }
+            }
+            IconButton(
+                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
+                onClick = { zoom = (zoom - 0.2f).coerceAtLeast(0.6f) }
+            ) { Icon(Icons.Outlined.ZoomOut, "Zoom out") }
+            IconButton(
+                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
+                onClick = { zoom = (zoom + 0.2f).coerceAtMost(2.4f) }
+            ) { Icon(Icons.Outlined.ZoomIn, "Zoom in") }
         }
         HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
 
@@ -99,6 +153,7 @@ fun PdfViewerScreen(
             }
         } else {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(14.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)

@@ -1,6 +1,8 @@
 package com.finderx.app.ui.viewers
 
+import android.view.KeyEvent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,10 +13,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronLeft
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -25,12 +33,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,7 +50,12 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.ui.components.MacTrafficLights
+import com.finderx.app.ui.tv.LocalIsTv
+import com.finderx.app.ui.tv.TvDimensions
+import com.finderx.app.ui.tv.tvDialogInitialFocus
+import com.finderx.app.ui.tv.tvFocusRing
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 
 @Composable
@@ -47,6 +64,8 @@ fun ImageViewerScreen(
     images: List<FileItem>,
     onClose: () -> Unit
 ) {
+    val isTv = LocalIsTv.current
+    val scope = rememberCoroutineScope()
     val startIndex = remember(initialFile.path, images) {
         images.indexOfFirst { it.path == initialFile.path }.coerceAtLeast(0)
     }
@@ -70,7 +89,38 @@ fun ImageViewerScreen(
 
     val currentItem = images.getOrElse(pagerState.currentPage) { initialFile }
 
-    Column(modifier = Modifier.fillMaxSize().background(Color(0xFF0E0E10))) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0E0E10))
+            .then(
+                if (isTv) {
+                    Modifier
+                        .padding(horizontal = TvDimensions.overscanHorizontal, vertical = TvDimensions.overscanVertical)
+                        .onKeyEvent { keyEvent ->
+                            if (keyEvent.type == KeyEventType.KeyDown && images.size > 1 && scale <= 1.05f) {
+                                when (keyEvent.nativeKeyEvent.keyCode) {
+                                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                                        val prev = if (pagerState.currentPage > 0) pagerState.currentPage - 1 else images.lastIndex
+                                        scope.launch { pagerState.animateScrollToPage(prev) }
+                                        true
+                                    }
+                                    KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                                        val next = (pagerState.currentPage + 1) % images.size
+                                        scope.launch { pagerState.animateScrollToPage(next) }
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            } else {
+                                false
+                            }
+                        }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -79,18 +129,71 @@ fun ImageViewerScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            MacTrafficLights(onClose = onClose)
+            if (isTv) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .tvDialogInitialFocus()
+                        .tvFocusRing(shape = RoundedCornerShape(8.dp))
+                ) {
+                    Icon(Icons.Outlined.Close, "Close", tint = Color.White)
+                }
+            } else {
+                MacTrafficLights(onClose = onClose)
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(currentItem.name, style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("${pagerState.currentPage + 1} of ${images.size}", style = MaterialTheme.typography.bodySmall, color = Color(0xFFAEAEB2))
             }
+            if (images.size > 1) {
+                IconButton(
+                    modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
+                    onClick = {
+                        val prev = if (pagerState.currentPage > 0) pagerState.currentPage - 1 else images.lastIndex
+                        scope.launch { pagerState.animateScrollToPage(prev) }
+                    }
+                ) {
+                    Icon(Icons.Outlined.ChevronLeft, "Previous image", tint = Color.White)
+                }
+                IconButton(
+                    modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
+                    onClick = {
+                        val next = (pagerState.currentPage + 1) % images.size
+                        scope.launch { pagerState.animateScrollToPage(next) }
+                    }
+                ) {
+                    Icon(Icons.Outlined.ChevronRight, "Next image", tint = Color.White)
+                }
+            }
+            IconButton(
+                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
+                onClick = {
+                    val nextScale = (scale - 0.5f).coerceAtLeast(1f)
+                    scale = nextScale
+                    if (nextScale <= 1.05f) offset = Offset.Zero
+                }
+            ) {
+                Icon(Icons.Outlined.ZoomOut, "Zoom out", tint = Color.White)
+            }
+            IconButton(
+                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
+                onClick = { scale = (scale + 0.5f).coerceAtMost(5f) }
+            ) {
+                Icon(Icons.Outlined.ZoomIn, "Zoom in", tint = Color.White)
+            }
             if (scale > 1.05f) {
-                IconButton(onClick = { scale = 1f; offset = Offset.Zero }) {
+                IconButton(
+                    modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
+                    onClick = { scale = 1f; offset = Offset.Zero }
+                ) {
                     Icon(Icons.Outlined.Refresh, "Reset zoom", tint = Color.White)
                 }
             }
             if (images.size > 1) {
-                IconButton(onClick = { slideshowPlaying = !slideshowPlaying }) {
+                IconButton(
+                    modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)),
+                    onClick = { slideshowPlaying = !slideshowPlaying }
+                ) {
                     Icon(if (slideshowPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow, "Slideshow", tint = Color.White)
                 }
             }
@@ -98,20 +201,29 @@ fun ImageViewerScreen(
 
         HorizontalPager(
             state = pagerState,
-            userScrollEnabled = scale <= 1.05f,
-            modifier = Modifier.weight(1f).fillMaxWidth()
+            userScrollEnabled = !isTv && scale <= 1.05f,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .then(if (isTv) Modifier.focusable() else Modifier)
         ) { page ->
             val item = images[page]
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(page) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            val newScale = (scale * zoom).coerceIn(1f, 5f)
-                            scale = newScale
-                            offset = if (newScale > 1f) offset + pan else Offset.Zero
+                    .then(
+                        if (!isTv) {
+                            Modifier.pointerInput(page) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    val newScale = (scale * zoom).coerceIn(1f, 5f)
+                                    scale = newScale
+                                    offset = if (newScale > 1f) offset + pan else Offset.Zero
+                                }
+                            }
+                        } else {
+                            Modifier
                         }
-                    },
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(

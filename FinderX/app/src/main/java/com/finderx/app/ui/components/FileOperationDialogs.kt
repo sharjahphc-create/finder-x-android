@@ -1,14 +1,18 @@
 package com.finderx.app.ui.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,8 +31,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -41,10 +48,15 @@ import com.finderx.app.data.model.ConflictResolution
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.SearchQuery
 import com.finderx.app.data.model.formatFileSize
+import com.finderx.app.data.network.ReceivedApkEvent
 import com.finderx.app.ui.state.IncomingExternalFile
 import com.finderx.app.ui.state.IncomingFileRequest
+import com.finderx.app.ui.tv.tvDialogInitialFocus
+import com.finderx.app.ui.tv.tvFocusRing
 import java.io.File
 import java.util.Locale
+
+private val dialogControlShape = RoundedCornerShape(8.dp)
 
 @Composable
 fun CreateItemDialog(
@@ -55,35 +67,54 @@ fun CreateItemDialog(
     var name by remember { mutableStateOf("") }
     var isFolder by remember { mutableStateOf(true) }
 
+    val submit = {
+        val trimmed = name.trim()
+        if (trimmed.isNotEmpty()) {
+            if (isFolder) onCreateFolder(trimmed) else onCreateFile(trimmed)
+            onDismiss()
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Create New") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = isFolder, onClick = { isFolder = true }, label = { Text("Folder") })
-                    FilterChip(selected = !isFolder, onClick = { isFolder = false }, label = { Text("Empty File") })
+                    FilterChip(
+                        selected = isFolder,
+                        onClick = { isFolder = true },
+                        label = { Text("Folder") },
+                        modifier = Modifier.tvFocusRing(dialogControlShape)
+                    )
+                    FilterChip(
+                        selected = !isFolder,
+                        onClick = { isFolder = false },
+                        label = { Text("Empty File") },
+                        modifier = Modifier.tvFocusRing(dialogControlShape)
+                    )
                 }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
                     label = { Text(if (isFolder) "Folder name" else "File name (e.g. notes.md)") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
+                    modifier = Modifier.fillMaxWidth().tvDialogInitialFocus().tvFocusRing(dialogControlShape)
                 )
             }
         },
         confirmButton = {
             TextButton(
                 enabled = name.isNotBlank(),
-                onClick = {
-                    val trimmed = name.trim()
-                    if (isFolder) onCreateFolder(trimmed) else onCreateFile(trimmed)
-                    onDismiss()
-                }
+                onClick = submit,
+                modifier = Modifier.tvFocusRing(dialogControlShape)
             ) { Text("Create") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(dialogControlShape)) { Text("Cancel") }
+        }
     )
 }
 
@@ -94,6 +125,13 @@ fun RenameDialog(
     onConfirm: (String) -> Unit
 ) {
     var name by remember(item.path) { mutableStateOf(item.name) }
+    val submit = {
+        val trimmed = name.trim()
+        if (trimmed.isNotEmpty() && trimmed != item.name) {
+            onConfirm(trimmed)
+            onDismiss()
+        }
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Rename") },
@@ -103,15 +141,23 @@ fun RenameDialog(
                 onValueChange = { name = it },
                 label = { Text("New name") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                modifier = Modifier.fillMaxWidth().tvDialogInitialFocus().tvFocusRing(dialogControlShape)
             )
         },
         confirmButton = {
-            TextButton(enabled = name.isNotBlank() && name.trim() != item.name, onClick = { onConfirm(name.trim()); onDismiss() }) {
+            TextButton(
+                enabled = name.isNotBlank() && name.trim() != item.name,
+                onClick = submit,
+                modifier = Modifier.tvFocusRing(dialogControlShape)
+            ) {
                 Text("Rename")
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(dialogControlShape)) { Text("Cancel") }
+        }
     )
 }
 
@@ -147,7 +193,15 @@ fun ConfirmDeleteDialog(
                     )
                 }
                 if (useRecycleBin) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(dialogControlShape)
+                            .tvFocusRing(dialogControlShape)
+                            .clickable { permanent = !permanent }
+                            .padding(vertical = 4.dp, horizontal = 4.dp)
+                    ) {
                         Checkbox(checked = permanent, onCheckedChange = { permanent = it })
                         Text("Bypass Recycle Bin (delete immediately)")
                     }
@@ -155,11 +209,19 @@ fun ConfirmDeleteDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(permanent); onDismiss() }) {
+            TextButton(
+                onClick = { onConfirm(permanent); onDismiss() },
+                modifier = Modifier.tvFocusRing(dialogControlShape)
+            ) {
                 Text(if (permanent) "Delete Forever" else "Move to Bin", color = Color(0xFFFF3B30))
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.tvDialogInitialFocus().tvFocusRing(dialogControlShape)
+            ) { Text("Cancel") }
+        }
     )
 }
 
@@ -172,7 +234,15 @@ fun ConflictResolutionDialog(request: ConflictRequest) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("\"${request.sourceName}\" already exists at:\n${request.destinationPath}")
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(dialogControlShape)
+                        .tvFocusRing(dialogControlShape)
+                        .clickable { applyToAll = !applyToAll }
+                        .padding(vertical = 4.dp, horizontal = 4.dp)
+                ) {
                     Checkbox(checked = applyToAll, onCheckedChange = { applyToAll = it })
                     Text("Apply to all remaining conflicts")
                 }
@@ -180,9 +250,18 @@ fun ConflictResolutionDialog(request: ConflictRequest) {
         },
         confirmButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = { request.onDecision(ConflictResolution.SKIP, applyToAll) }) { Text("Skip") }
-                TextButton(onClick = { request.onDecision(ConflictResolution.KEEP_BOTH, applyToAll) }) { Text("Keep Both") }
-                TextButton(onClick = { request.onDecision(ConflictResolution.REPLACE, applyToAll) }) { Text("Replace") }
+                TextButton(
+                    onClick = { request.onDecision(ConflictResolution.SKIP, applyToAll) },
+                    modifier = Modifier.tvDialogInitialFocus().tvFocusRing(dialogControlShape)
+                ) { Text("Skip") }
+                TextButton(
+                    onClick = { request.onDecision(ConflictResolution.KEEP_BOTH, applyToAll) },
+                    modifier = Modifier.tvFocusRing(dialogControlShape)
+                ) { Text("Keep Both") }
+                TextButton(
+                    onClick = { request.onDecision(ConflictResolution.REPLACE, applyToAll) },
+                    modifier = Modifier.tvFocusRing(dialogControlShape)
+                ) { Text("Replace") }
             }
         }
     )
@@ -208,7 +287,8 @@ fun CreateArchiveDialog(
                     onValueChange = { archiveName = it },
                     label = { Text("Archive name") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    modifier = Modifier.fillMaxWidth().tvDialogInitialFocus().tvFocusRing(dialogControlShape)
                 )
                 Text("Format", style = MaterialTheme.typography.labelLarge)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -216,7 +296,8 @@ fun CreateArchiveDialog(
                         FilterChip(
                             selected = format == fmt,
                             onClick = { format = fmt },
-                            label = { Text(fmt.extension.uppercase()) }
+                            label = { Text(fmt.extension.uppercase()) },
+                            modifier = Modifier.tvFocusRing(dialogControlShape)
                         )
                     }
                 }
@@ -233,8 +314,9 @@ fun CreateArchiveDialog(
                         onValueChange = { password = it },
                         label = { Text("AES-256 Password (optional)") },
                         visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().tvFocusRing(dialogControlShape)
                     )
                 }
             }
@@ -242,10 +324,13 @@ fun CreateArchiveDialog(
         confirmButton = {
             TextButton(
                 enabled = archiveName.isNotBlank() && format.supportsCreation,
-                onClick = { onCreate(archiveName.trim(), format, password.ifBlank { null }); onDismiss() }
+                onClick = { onCreate(archiveName.trim(), format, password.ifBlank { null }); onDismiss() },
+                modifier = Modifier.tvFocusRing(dialogControlShape)
             ) { Text("Compress") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(dialogControlShape)) { Text("Cancel") }
+        }
     )
 }
 
@@ -267,15 +352,23 @@ fun ArchivePasswordDialog(
                     onValueChange = { password = it },
                     label = { Text("Password") },
                     visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { if (password.isNotEmpty()) onSubmit(password) }),
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().tvDialogInitialFocus().tvFocusRing(dialogControlShape)
                 )
             }
         },
         confirmButton = {
-            TextButton(enabled = password.isNotEmpty(), onClick = { onSubmit(password) }) { Text("Unlock") }
+            TextButton(
+                enabled = password.isNotEmpty(),
+                onClick = { onSubmit(password) },
+                modifier = Modifier.tvFocusRing(dialogControlShape)
+            ) { Text("Unlock") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(dialogControlShape)) { Text("Cancel") }
+        }
     )
 }
 
@@ -290,32 +383,74 @@ fun SearchFilterDialog(
     var maxMb by remember { mutableStateOf("") }
     var recursive by remember { mutableStateOf(true) }
 
+    val submit = {
+        val minBytes = minMb.toDoubleOrNull()?.let { (it * 1024 * 1024).toLong() }
+        val maxBytes = maxMb.toDoubleOrNull()?.let { (it * 1024 * 1024).toLong() }
+        onSearch(SearchQuery(query = query.trim(), extensionFilter = ext.trim(), minSizeBytes = minBytes, maxSizeBytes = maxBytes, recursive = recursive))
+        onDismiss()
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Search Files") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = query, onValueChange = { query = it }, label = { Text("Name contains") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = ext, onValueChange = { ext = it }, label = { Text("Extension (e.g. pdf, jpg)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("Name contains") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { submit() }),
+                    modifier = Modifier.fillMaxWidth().tvDialogInitialFocus().tvFocusRing(dialogControlShape)
+                )
+                OutlinedTextField(
+                    value = ext,
+                    onValueChange = { ext = it },
+                    label = { Text("Extension (e.g. pdf, jpg)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    modifier = Modifier.fillMaxWidth().tvFocusRing(dialogControlShape)
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = minMb, onValueChange = { minMb = it }, label = { Text("Min MB") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = maxMb, onValueChange = { maxMb = it }, label = { Text("Max MB") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                        value = minMb,
+                        onValueChange = { minMb = it },
+                        label = { Text("Min MB") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                        modifier = Modifier.weight(1f).tvFocusRing(dialogControlShape)
+                    )
+                    OutlinedTextField(
+                        value = maxMb,
+                        onValueChange = { maxMb = it },
+                        label = { Text("Max MB") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                        modifier = Modifier.weight(1f).tvFocusRing(dialogControlShape)
+                    )
                 }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(dialogControlShape)
+                        .tvFocusRing(dialogControlShape)
+                        .clickable { recursive = !recursive }
+                        .padding(vertical = 4.dp, horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text("Search subfolders recursively")
                     Switch(checked = recursive, onCheckedChange = { recursive = it })
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                val minBytes = minMb.toDoubleOrNull()?.let { (it * 1024 * 1024).toLong() }
-                val maxBytes = maxMb.toDoubleOrNull()?.let { (it * 1024 * 1024).toLong() }
-                onSearch(SearchQuery(query = query.trim(), extensionFilter = ext.trim(), minSizeBytes = minBytes, maxSizeBytes = maxBytes, recursive = recursive))
-                onDismiss()
-            }) { Text("Search") }
+            TextButton(onClick = submit, modifier = Modifier.tvFocusRing(dialogControlShape)) { Text("Search") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(dialogControlShape)) { Text("Cancel") }
+        }
     )
 }
 
@@ -338,26 +473,78 @@ fun BatchRenameDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = rule.prefix, onValueChange = { rule = rule.copy(prefix = it) }, label = { Text("Prefix") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = rule.suffix, onValueChange = { rule = rule.copy(suffix = it) }, label = { Text("Suffix") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                        value = rule.prefix,
+                        onValueChange = { rule = rule.copy(prefix = it) },
+                        label = { Text("Prefix") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        modifier = Modifier.weight(1f).tvDialogInitialFocus().tvFocusRing(dialogControlShape)
+                    )
+                    OutlinedTextField(
+                        value = rule.suffix,
+                        onValueChange = { rule = rule.copy(suffix = it) },
+                        label = { Text("Suffix") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        modifier = Modifier.weight(1f).tvFocusRing(dialogControlShape)
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = rule.findText, onValueChange = { rule = rule.copy(findText = it) }, label = { Text("Find") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = rule.replaceText, onValueChange = { rule = rule.copy(replaceText = it) }, label = { Text("Replace") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                        value = rule.findText,
+                        onValueChange = { rule = rule.copy(findText = it) },
+                        label = { Text("Find") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        modifier = Modifier.weight(1f).tvFocusRing(dialogControlShape)
+                    )
+                    OutlinedTextField(
+                        value = rule.replaceText,
+                        onValueChange = { rule = rule.copy(replaceText = it) },
+                        label = { Text("Replace") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        modifier = Modifier.weight(1f).tvFocusRing(dialogControlShape)
+                    )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = rule.useRegex, onCheckedChange = { rule = rule.copy(useRegex = it) })
-                    Text("Use Regex")
-                    Spacer(Modifier.weight(1f))
-                    Checkbox(checked = rule.addCounter, onCheckedChange = { rule = rule.copy(addCounter = it) })
-                    Text("Numbering")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(dialogControlShape)
+                            .tvFocusRing(dialogControlShape)
+                            .clickable { rule = rule.copy(useRegex = !rule.useRegex) }
+                            .padding(vertical = 2.dp)
+                    ) {
+                        Checkbox(checked = rule.useRegex, onCheckedChange = { rule = rule.copy(useRegex = it) })
+                        Text("Use Regex")
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(dialogControlShape)
+                            .tvFocusRing(dialogControlShape)
+                            .clickable { rule = rule.copy(addCounter = !rule.addCounter) }
+                            .padding(vertical = 2.dp)
+                    ) {
+                        Checkbox(checked = rule.addCounter, onCheckedChange = { rule = rule.copy(addCounter = it) })
+                        Text("Numbering")
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     CaseTransform.entries.forEach { ct ->
-                        FilterChip(selected = rule.caseTransform == ct, onClick = { rule = rule.copy(caseTransform = ct) }, label = { Text(ct.label) })
+                        FilterChip(
+                            selected = rule.caseTransform == ct,
+                            onClick = { rule = rule.copy(caseTransform = ct) },
+                            label = { Text(ct.label) },
+                            modifier = Modifier.tvFocusRing(dialogControlShape)
+                        )
                     }
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.heightIn(min = 4.dp))
                 Text("Preview", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                 previews.take(6).forEach { p ->
                     Text("${p.original.name}  →  ${p.newName}", style = MaterialTheme.typography.bodySmall)
@@ -365,9 +552,11 @@ fun BatchRenameDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { onApply(previews); onDismiss() }) { Text("Apply Rename") }
+            TextButton(onClick = { onApply(previews); onDismiss() }, modifier = Modifier.tvFocusRing(dialogControlShape)) { Text("Apply Rename") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(dialogControlShape)) { Text("Cancel") }
+        }
     )
 }
 
@@ -474,7 +663,8 @@ fun IncomingFileDialog(
                             onValueChange = { fileName = it },
                             label = { Text("File name") },
                             singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            modifier = Modifier.fillMaxWidth().tvDialogInitialFocus().tvFocusRing(dialogControlShape)
                         )
                     }
                     Text("Quick folder", style = MaterialTheme.typography.labelLarge)
@@ -482,11 +672,14 @@ fun IncomingFileDialog(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        quickFolders.forEach { (label, path) ->
+                        quickFolders.forEachIndexed { idx, (label, path) ->
                             FilterChip(
                                 selected = destinationPath == path,
                                 onClick = { destinationPath = path },
-                                label = { Text(label) }
+                                label = { Text(label) },
+                                modifier = Modifier
+                                    .then(if (singleFile == null && idx == 0) Modifier.tvDialogInitialFocus() else Modifier)
+                                    .tvFocusRing(dialogControlShape)
                             )
                         }
                     }
@@ -495,7 +688,8 @@ fun IncomingFileDialog(
                         onValueChange = { destinationPath = it },
                         label = { Text("Save to folder") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        modifier = Modifier.fillMaxWidth().tvFocusRing(dialogControlShape)
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -504,14 +698,14 @@ fun IncomingFileDialog(
                         if (singleFile != null) {
                             OutlinedButton(
                                 onClick = { onOpenFile(singleFile) },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f).tvFocusRing(dialogControlShape)
                             ) {
                                 Text(openButtonLabel, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                         OutlinedButton(
                             onClick = { onWifiShare(request.files) },
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).tvFocusRing(dialogControlShape)
                         ) {
                             Text("Wi-Fi Share", maxLines = 1)
                         }
@@ -520,19 +714,19 @@ fun IncomingFileDialog(
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
                             onClick = { onOpenFile(singleFile) },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().tvDialogInitialFocus().tvFocusRing(dialogControlShape)
                         ) {
                             Text(openButtonLabel)
                         }
                         OutlinedButton(
                             onClick = { showSaveAsForm = true },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().tvFocusRing(dialogControlShape)
                         ) {
                             Text("Save As to Folder...")
                         }
                         OutlinedButton(
                             onClick = { onWifiShare(request.files) },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().tvFocusRing(dialogControlShape)
                         ) {
                             Text("Send via Wi-Fi Share")
                         }
@@ -546,14 +740,78 @@ fun IncomingFileDialog(
                     enabled = destinationPath.isNotBlank() && (singleFile == null || fileName.isNotBlank()),
                     onClick = {
                         onSaveAs(destinationPath.trim(), singleFile?.let { fileName.trim() })
-                    }
+                    },
+                    modifier = Modifier.tvFocusRing(dialogControlShape)
                 ) {
                     Text(if (request.files.size == 1) "Save Here" else "Save All")
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(dialogControlShape)) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+fun ReceivedApkInstallDialog(
+    event: ReceivedApkEvent,
+    remainingInQueue: Int,
+    onInstall: (ReceivedApkEvent) -> Unit,
+    onCancel: (ReceivedApkEvent) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { onCancel(event) },
+        title = {
+            Text(
+                if (remainingInQueue > 1) "Install received app? (1 of $remainingInQueue)"
+                else "Install received app?"
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = event.fileName,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "Received from ${event.senderName} • ${formatFileSize(event.file.length())}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (event.senderDeviceId != null) {
+                    Text(
+                        text = "Authenticated paired sender • Saved in Download/FinderX_Received",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF34C759)
+                    )
+                } else {
+                    Text(
+                        text = "Saved in Download/FinderX_Received",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onInstall(event) },
+                modifier = Modifier.tvDialogInitialFocus().tvFocusRing(dialogControlShape)
+            ) {
+                Text("Install")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = { onCancel(event) },
+                modifier = Modifier.tvFocusRing(dialogControlShape)
+            ) {
+                Text(if (remainingInQueue > 1) "Skip" else "Cancel")
+            }
         }
     )
 }

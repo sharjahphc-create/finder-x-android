@@ -21,17 +21,21 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.lifecycleScope
+import com.finderx.app.data.model.ApkInstallStatus
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.ui.components.PermissionOnboardingScreen
 import com.finderx.app.ui.screens.MainFinderScreen
 import com.finderx.app.ui.state.IncomingExternalFile
 import com.finderx.app.ui.state.IncomingFileRequest
 import com.finderx.app.ui.state.MainViewModel
+import com.finderx.app.ui.state.PendingApkInstallRequest
 import com.finderx.app.ui.theme.FinderXTheme
+import com.finderx.app.ui.tv.DeviceProfile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -48,7 +52,7 @@ class MainActivity : AppCompatActivity() {
     private var hasStorageAccess by mutableStateOf(false)
     private var onboardingBypassed by mutableStateOf(false)
     private var canInstallApps by mutableStateOf(false)
-    private var pendingInstallApk: FileItem? = null
+    private var pendingInstallApk: PendingApkInstallRequest? = null
 
     private val legacyStoragePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -86,6 +90,12 @@ class MainActivity : AppCompatActivity() {
         pendingInstallApk = null
         if (allowed && pending != null) {
             installApkItem(pending)
+        } else if (!allowed && pending != null && !pending.transferId.isNullOrBlank()) {
+            appContainer.wifiShareEngine.reportApkInstallStatus(
+                pending.transferId,
+                ApkInstallStatus.FAILED,
+                "Install unknown apps permission denied on TV"
+            )
         } else if (allowed) {
             viewModel.showMessage("Installing apps is now allowed")
         }
@@ -111,6 +121,7 @@ class MainActivity : AppCompatActivity() {
 
         setContent {
             val settings by viewModel.settings.collectAsState()
+            val isTv = remember { DeviceProfile.isTv(this) }
 
             LaunchedEffect(settings.languageTag) {
                 val desired = if (settings.languageTag == "system") {
@@ -125,7 +136,8 @@ class MainActivity : AppCompatActivity() {
 
             FinderXTheme(
                 themeMode = settings.themeMode,
-                accentColorHex = settings.accentColorHex
+                accentColorHex = settings.accentColorHex,
+                isTv = isTv
             ) {
                 if (!hasStorageAccess && !onboardingBypassed) {
                     PermissionOnboardingScreen(
@@ -146,7 +158,7 @@ class MainActivity : AppCompatActivity() {
                         onCreateShortcut = { file -> createShortcut(file) },
                         onRequestAllFilesAccess = { requestStorageAccess() },
                         canInstallApps = canInstallApps,
-                        onInstallApk = { apk -> installApkItem(apk) },
+                        onInstallApk = { req -> installApkItem(req) },
                         onRequestInstallAppsPermission = { requestInstallAppsPermission() }
                     )
                 }
@@ -473,16 +485,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun installApkItem(item: FileItem) {
+    private fun installApkItem(request: PendingApkInstallRequest) {
+        val item = request.item
+        val transferId = request.transferId
+        val appName = request.appName
         val file = File(item.path)
         if (!file.exists()) {
+            if (!transferId.isNullOrBlank()) {
+                appContainer.wifiShareEngine.reportApkInstallStatus(transferId, ApkInstallStatus.FAILED, "APK file not found")
+            }
             viewModel.showMessage("APK file not found: ${item.name}")
             return
         }
         val allowed = appContainer.apkManagerEngine.canRequestPackageInstalls()
         canInstallApps = allowed
         if (!allowed) {
-            pendingInstallApk = item
+            pendingInstallApk = request
             viewModel.showMessage("Allow 'Install unknown apps' for FinderX to install ${item.name}")
             requestInstallAppsPermission()
             return
@@ -491,9 +509,25 @@ class MainActivity : AppCompatActivity() {
         if (ext in setOf("apks", "xapk", "apkm")) {
             lifecycleScope.launch {
                 viewModel.showMessage("Preparing ${file.name}...")
-                appContainer.apkManagerEngine.installSplitBundle(file).fold(
+                appContainer.apkManagerEngine.installSplitBundle(file, transferId, appName).fold(
                     onSuccess = { msg -> viewModel.showMessage(msg) },
-                    onFailure = { err -> viewModel.showMessage("Split install failed: ${err.message}") }
+                    onFailure = { err ->
+                        if (!transferId.isNullOrBlank()) {
+                            appContainer.wifiShareEngine.reportApkInstallStatus(transferId, ApkInstallStatus.FAILED, err.message ?: "Split install failed")
+                        }
+                        viewModel.showMessage("Split install failed: ${err.message}")
+                    }
+                )
+            }
+        } else if (!transferId.isNullOrBlank()) {
+            // Use PackageInstaller session for transferred APKs so real install outcome flows back to sender
+            lifecycleScope.launch {
+                appContainer.apkManagerEngine.installApkViaSession(file, transferId, appName).fold(
+                    onSuccess = { msg -> viewModel.showMessage(msg) },
+                    onFailure = { err ->
+                        appContainer.wifiShareEngine.reportApkInstallStatus(transferId, ApkInstallStatus.FAILED, err.message ?: "Install failed")
+                        viewModel.showMessage("Unable to install APK: ${err.message}")
+                    }
                 )
             }
         } else {
@@ -501,7 +535,7 @@ class MainActivity : AppCompatActivity() {
                 startActivity(appContainer.apkManagerEngine.buildInstallApkIntent(file))
             }.onFailure {
                 lifecycleScope.launch {
-                    appContainer.apkManagerEngine.installApkViaSession(file).fold(
+                    appContainer.apkManagerEngine.installApkViaSession(file, null, appName).fold(
                         onSuccess = { msg -> viewModel.showMessage(msg) },
                         onFailure = { err -> viewModel.showMessage("Unable to install APK: ${err.message}") }
                     )

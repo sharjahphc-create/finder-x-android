@@ -40,6 +40,8 @@ import com.finderx.app.data.local.RecycleBinManager
 import com.finderx.app.data.model.RecycleBinItem
 import com.finderx.app.data.model.formatFileSize
 import com.finderx.app.ui.theme.LocalFinderColors
+import com.finderx.app.ui.tv.TvFocusArea
+import com.finderx.app.ui.tv.tvFocusRing
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -64,13 +66,14 @@ fun RecycleBinScreen(
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text("Recycle Bin", style = MaterialTheme.typography.headlineMedium)
                 Text("Auto-clean after $retentionDays days • ${formatFileSize(items.sumOf { it.sizeBytes })}", style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText)
             }
             if (items.isNotEmpty()) {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF3B30)),
+                    modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(20.dp), area = TvFocusArea.CONTENT, focusKey = "recycle_empty"),
                     onClick = {
                         scope.launch {
                             recycleBinManager.emptyBin()
@@ -102,21 +105,27 @@ fun RecycleBinScreen(
                                 Text("Original: ${item.originalPath}", style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text("${formatFileSize(item.sizeBytes)} • Deleted ${fmt.format(Date(item.deletedAtMs))}", style = MaterialTheme.typography.labelSmall, color = finderColors.secondaryText)
                             }
-                            IconButton(onClick = {
-                                scope.launch {
-                                    recycleBinManager.restoreItem(item).fold(
-                                        onSuccess = { reload(); onMessage("Restored ${item.originalName}") },
-                                        onFailure = { onMessage("Restore failed: ${it.message}") }
-                                    )
+                            IconButton(
+                                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "recycle_restore_${item.id}"),
+                                onClick = {
+                                    scope.launch {
+                                        recycleBinManager.restoreItem(item).fold(
+                                            onSuccess = { reload(); onMessage("Restored ${item.originalName}") },
+                                            onFailure = { onMessage("Restore failed: ${it.message}") }
+                                        )
+                                    }
                                 }
-                            }) { Icon(Icons.Outlined.RestoreFromTrash, "Restore", tint = MaterialTheme.colorScheme.primary) }
-                            IconButton(onClick = {
-                                scope.launch {
-                                    recycleBinManager.deletePermanently(item)
-                                    reload()
-                                    onMessage("Permanently deleted ${item.originalName}")
+                            ) { Icon(Icons.Outlined.RestoreFromTrash, "Restore", tint = MaterialTheme.colorScheme.primary) }
+                            IconButton(
+                                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "recycle_delete_${item.id}"),
+                                onClick = {
+                                    scope.launch {
+                                        recycleBinManager.deletePermanently(item)
+                                        reload()
+                                        onMessage("Permanently deleted ${item.originalName}")
+                                    }
                                 }
-                            }) { Icon(Icons.Outlined.DeleteForever, "Delete forever", tint = Color(0xFFFF3B30)) }
+                            ) { Icon(Icons.Outlined.DeleteForever, "Delete forever", tint = Color(0xFFFF3B30)) }
                         }
                     }
                 }

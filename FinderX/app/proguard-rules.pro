@@ -61,6 +61,8 @@
 -keep class androidx.media3.** { *; }
 -dontwarn androidx.media3.**
 -keep class com.google.zxing.** { *; }
+-keep class com.journeyapps.barcodescanner.** { *; }
+-dontwarn com.journeyapps.barcodescanner.**
 
 # Optional desktop/JVM-only classes referenced by jsch, jcifs-ng, commons-compress, okhttp, junrar, tink
 -dontwarn javax.security.**

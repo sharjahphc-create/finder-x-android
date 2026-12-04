@@ -29,7 +29,12 @@ import com.finderx.app.data.model.FileProperties
 import com.finderx.app.data.model.formatFileSize
 import com.finderx.app.ui.icons.FinderItemIcon
 import com.finderx.app.ui.theme.FinderMono
+import com.finderx.app.ui.theme.FinderTvMono
 import com.finderx.app.ui.theme.LocalFinderColors
+import com.finderx.app.ui.tv.LocalIsTv
+import com.finderx.app.ui.tv.tvDialogInitialFocus
+import com.finderx.app.ui.tv.tvFocusRing
+import com.finderx.app.ui.tv.tvScaled
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -41,8 +46,10 @@ fun PropertiesDialog(
     onCopiedMessage: (String) -> Unit
 ) {
     val finderColors = LocalFinderColors.current
+    val isTv = LocalIsTv.current
     val clipboard = LocalClipboardManager.current
     val fmt = remember { SimpleDateFormat("MMM d, yyyy 'at' HH:mm:ss", Locale.getDefault()) }
+    val btnShape = RoundedCornerShape(8.dp)
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, tonalElevation = 6.dp) {
@@ -55,9 +62,12 @@ fun PropertiesDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    MacTrafficLights(onClose = onDismiss)
+                    if (!isTv) MacTrafficLights(onClose = onDismiss)
                     Text("Get Info", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onDismiss) { Text("Done") }
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.tvDialogInitialFocus().tvFocusRing(btnShape)
+                    ) { Text("Done") }
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
 
@@ -69,7 +79,7 @@ fun PropertiesDialog(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        FinderItemIcon(item = properties.file, size = 48.dp)
+                        FinderItemIcon(item = properties.file, size = 48.dp.tvScaled(isTv))
                         Column {
                             Text(properties.file.name, style = MaterialTheme.typography.titleMedium)
                             Text(
@@ -91,13 +101,13 @@ fun PropertiesDialog(
 
                     properties.md5?.let { md5 ->
                         HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
-                        ChecksumRow("MD5", md5) {
+                        ChecksumRow("MD5", md5, isTv) {
                             clipboard.setText(AnnotatedString(md5))
                             onCopiedMessage("Copied MD5 checksum")
                         }
                     }
                     properties.sha256?.let { sha ->
-                        ChecksumRow("SHA-256", sha) {
+                        ChecksumRow("SHA-256", sha, isTv) {
                             clipboard.setText(AnnotatedString(sha))
                             onCopiedMessage("Copied SHA-256 checksum")
                         }
@@ -118,12 +128,12 @@ private fun PropRow(label: String, value: String) {
 }
 
 @Composable
-private fun ChecksumRow(label: String, hash: String, onCopy: () -> Unit) {
+private fun ChecksumRow(label: String, hash: String, isTv: Boolean, onCopy: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = LocalFinderColors.current.secondaryText)
-            TextButton(onClick = onCopy) { Text("Copy") }
+            TextButton(onClick = onCopy, modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp))) { Text("Copy") }
         }
-        Text(hash, style = FinderMono)
+        Text(hash, style = if (isTv) FinderTvMono else FinderMono)
     }
 }

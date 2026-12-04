@@ -17,8 +17,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.Locale
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 data class LocalApkFileInfo(
     val file: File,
@@ -53,12 +56,65 @@ class ApkManagerEngine(private val context: Context) {
             val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
             if (!includeSystemApps && isSystem) return@mapNotNull null
             val apk = File(appInfo.sourceDir)
+            val splitSize = appInfo.splitSourceDirs?.sumOf { p -> File(p).takeIf { it.exists() }?.length() ?: 0L } ?: 0L
             InstalledAppInfo(
                 pkg.packageName, pm.getApplicationLabel(appInfo).toString(), pkg.versionName ?: "1.0",
-                appInfo.sourceDir, if (apk.exists()) apk.length() else 0L, isSystem, pkg.firstInstallTime,
+                appInfo.sourceDir, (if (apk.exists()) apk.length() else 0L) + splitSize, isSystem, pkg.firstInstallTime,
                 runCatching { pm.getApplicationIcon(appInfo) }.getOrNull()
             )
         }.sortedBy { it.appName.lowercase() }
+    }
+
+    suspend fun exportForTransfer(app: InstalledAppInfo): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val pm = context.packageManager
+            val appInfo = runCatching { pm.getApplicationInfo(app.packageName, 0) }.getOrNull()
+            val baseFile = File(appInfo?.sourceDir ?: app.apkPath)
+            require(baseFile.exists() && baseFile.isFile) { "Base APK missing for ${app.appName}" }
+
+            val splitFiles = appInfo?.splitSourceDirs
+                ?.map { File(it) }
+                ?.filter { it.exists() && it.isFile }
+                .orEmpty()
+
+            val transferDir = File(context.cacheDir, "apk_transfer").apply {
+                mkdirs()
+                val cutoff = System.currentTimeMillis() - 12L * 60L * 60L * 1000L
+                listFiles()?.forEach { old -> if (old.lastModified() < cutoff) old.delete() }
+            }
+
+            val safeBase = app.appName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { app.packageName }
+            val safeVer = app.versionName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "1.0" }
+
+            if (splitFiles.isEmpty()) {
+                val outApk = File(transferDir, "${safeBase}_v${safeVer}.apk")
+                baseFile.inputStream().use { inp ->
+                    FileOutputStream(outApk).use { out -> inp.copyTo(out, 64 * 1024) }
+                }
+                outApk
+            } else {
+                val outApks = File(transferDir, "${safeBase}_v${safeVer}.apks")
+                ZipOutputStream(FileOutputStream(outApks)).use { zos ->
+                    val allParts = listOf("base.apk" to baseFile) + splitFiles.mapIndexed { idx, sf ->
+                        val entryName = sf.name.takeIf { it.endsWith(".apk", true) } ?: "split_config_$idx.apk"
+                        entryName to sf
+                    }
+                    val usedNames = mutableSetOf<String>()
+                    allParts.forEach { (rawName, file) ->
+                        var entryName = rawName
+                        var suffix = 1
+                        while (!usedNames.add(entryName)) {
+                            entryName = "${rawName.substringBeforeLast('.')}_$suffix.apk"
+                            suffix++
+                        }
+                        zos.putNextEntry(ZipEntry(entryName))
+                        FileInputStream(file).use { inp -> inp.copyTo(zos, 64 * 1024) }
+                        zos.closeEntry()
+                    }
+                }
+                outApks
+            }
+        }
     }
 
     suspend fun scanLocalApkFiles(): List<LocalApkFileInfo> = withContext(Dispatchers.IO) {
@@ -126,8 +182,10 @@ class ApkManagerEngine(private val context: Context) {
     suspend fun backupApk(app: InstalledAppInfo): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "FinderX_APK_Backups").apply { mkdirs() }
-            val dest = File(dir, "${app.appName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}_v${app.versionName}.apk")
-            File(app.apkPath).copyTo(dest, overwrite = true)
+            val exported = exportForTransfer(app).getOrThrow()
+            val ext = exported.extension.ifBlank { "apk" }
+            val dest = File(dir, "${app.appName.replace(Regex("[^a-zA-Z0-9._-]"), "_")}_v${app.versionName}.$ext")
+            exported.copyTo(dest, overwrite = true)
             dest
         }
     }
@@ -149,7 +207,11 @@ class ApkManagerEngine(private val context: Context) {
         }
     }
 
-    suspend fun installSplitBundle(bundleFile: File): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun installSplitBundle(
+        bundleFile: File,
+        transferId: String? = null,
+        appName: String = bundleFile.nameWithoutExtension
+    ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val installer = context.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
@@ -178,7 +240,10 @@ class ApkManagerEngine(private val context: Context) {
                     session.abandon()
                     error("No .apk splits found inside ${bundleFile.name}")
                 }
-                val callbackIntent = Intent(context, ApkInstallResultReceiver::class.java)
+                val callbackIntent = Intent(context, ApkInstallResultReceiver::class.java).apply {
+                    if (!transferId.isNullOrBlank()) putExtra(ApkInstallResultReceiver.EXTRA_TRANSFER_ID, transferId)
+                    putExtra(ApkInstallResultReceiver.EXTRA_APP_NAME, appName)
+                }
                 val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
                 } else {
@@ -196,7 +261,11 @@ class ApkManagerEngine(private val context: Context) {
         }
     }
 
-    suspend fun installApkViaSession(apkFile: File): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun installApkViaSession(
+        apkFile: File,
+        transferId: String? = null,
+        appName: String = apkFile.nameWithoutExtension
+    ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val installer = context.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
@@ -207,7 +276,10 @@ class ApkManagerEngine(private val context: Context) {
                     FileInputStream(apkFile).use { inp -> inp.copyTo(out, 64 * 1024) }
                     session.fsync(out)
                 }
-                val callbackIntent = Intent(context, ApkInstallResultReceiver::class.java)
+                val callbackIntent = Intent(context, ApkInstallResultReceiver::class.java).apply {
+                    if (!transferId.isNullOrBlank()) putExtra(ApkInstallResultReceiver.EXTRA_TRANSFER_ID, transferId)
+                    putExtra(ApkInstallResultReceiver.EXTRA_APP_NAME, appName)
+                }
                 val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
                 } else {

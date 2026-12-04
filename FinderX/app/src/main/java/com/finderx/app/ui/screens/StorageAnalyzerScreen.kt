@@ -48,6 +48,10 @@ import com.finderx.app.data.model.StorageAnalysisResult
 import com.finderx.app.data.model.formatFileSize
 import com.finderx.app.ui.icons.FinderItemIcon
 import com.finderx.app.ui.theme.LocalFinderColors
+import com.finderx.app.ui.tv.LocalIsTv
+import com.finderx.app.ui.tv.TvFocusArea
+import com.finderx.app.ui.tv.tvFocusRing
+import com.finderx.app.ui.tv.tvScaled
 import kotlinx.coroutines.launch
 
 @Composable
@@ -57,6 +61,7 @@ fun StorageAnalyzerScreen(
     onOpenFile: (FileItem) -> Unit
 ) {
     val finderColors = LocalFinderColors.current
+    val isTv = LocalIsTv.current
     val scope = rememberCoroutineScope()
     var result by remember { mutableStateOf<StorageAnalysisResult?>(null) }
     var isScanning by remember { mutableStateOf(false) }
@@ -80,11 +85,15 @@ fun StorageAnalyzerScreen(
     ) {
         item {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text("Storage Analyzer", style = MaterialTheme.typography.headlineMedium)
                     Text("Usage breakdown by file type", style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText)
                 }
-                Button(enabled = !isScanning, onClick = { runAnalysis() }) { Text(if (isScanning) "Scanning..." else "Rescan") }
+                Button(
+                    enabled = !isScanning,
+                    modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(20.dp), area = TvFocusArea.CONTENT, focusKey = "storage_rescan"),
+                    onClick = { runAnalysis() }
+                ) { Text(if (isScanning) "Scanning..." else "Rescan") }
             }
         }
 
@@ -143,12 +152,14 @@ fun StorageAnalyzerScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { onOpenFile(file) }
+                                .tvFocusRing(shape = RoundedCornerShape(10.dp), area = TvFocusArea.CONTENT, focusKey = "largest_${file.path}")
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            FinderItemIcon(item = file, size = 34.dp)
+                            FinderItemIcon(item = file, size = 34.dp.tvScaled(isTv))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(file.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(file.path, style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)

@@ -51,7 +51,12 @@ import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.formatFileSize
 import com.finderx.app.ui.icons.FinderItemIcon
 import com.finderx.app.ui.theme.FinderMono
+import com.finderx.app.ui.theme.FinderTvMono
 import com.finderx.app.ui.theme.LocalFinderColors
+import com.finderx.app.ui.tv.LocalIsTv
+import com.finderx.app.ui.tv.tvDialogInitialFocus
+import com.finderx.app.ui.tv.tvFocusRing
+import com.finderx.app.ui.tv.tvScaled
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -63,14 +68,17 @@ fun QuickLookDialog(
     onOpenFull: (FileItem) -> Unit
 ) {
     val finderColors = LocalFinderColors.current
+    val isTv = LocalIsTv.current
+    val btnShape = RoundedCornerShape(8.dp)
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .height(520.dp),
+                .fillMaxWidth(if (isTv) 0.78f else 0.92f)
+                .height(if (isTv) 580.dp else 520.dp),
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp
@@ -84,7 +92,7 @@ fun QuickLookDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    MacTrafficLights(onClose = onDismiss, onExpand = { onDismiss(); onOpenFull(item) })
+                    if (!isTv) MacTrafficLights(onClose = onDismiss, onExpand = { onDismiss(); onOpenFull(item) })
                     Text(
                         text = item.name,
                         style = MaterialTheme.typography.titleMedium,
@@ -92,7 +100,16 @@ fun QuickLookDialog(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = { onDismiss(); onOpenFull(item) }) { Text("Open Full") }
+                    TextButton(
+                        onClick = { onDismiss(); onOpenFull(item) },
+                        modifier = Modifier.tvDialogInitialFocus().tvFocusRing(btnShape)
+                    ) { Text("Open Full") }
+                    if (isTv) {
+                        TextButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.tvFocusRing(btnShape)
+                        ) { Text("Close") }
+                    }
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
 
@@ -136,13 +153,13 @@ fun QuickLookDialog(
                             }
                             Text(
                                 text = snippet,
-                                style = FinderMono,
+                                style = if (isTv) FinderTvMono else FinderMono,
                                 modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())
                             )
                         }
                         else -> {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FinderItemIcon(item = item, size = 80.dp)
+                                FinderItemIcon(item = item, size = 80.dp.tvScaled(isTv))
                                 Spacer(Modifier.height(4.dp))
                                 Text(item.name, style = MaterialTheme.typography.titleMedium)
                                 Text("${item.category.displayName} • ${formatFileSize(item.size)}", color = finderColors.secondaryText)

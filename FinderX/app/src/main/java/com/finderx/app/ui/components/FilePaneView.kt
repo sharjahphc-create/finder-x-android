@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -82,6 +83,7 @@ import androidx.compose.ui.draganddrop.DragAndDropTransferData
 import androidx.compose.ui.draganddrop.mimeTypes
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -101,6 +103,13 @@ import com.finderx.app.ui.icons.FinderItemIcon
 import com.finderx.app.ui.state.PaneState
 import com.finderx.app.ui.state.ViewerType
 import com.finderx.app.ui.theme.LocalFinderColors
+import com.finderx.app.ui.tv.LocalIsTv
+import com.finderx.app.ui.tv.TvDimensions
+import com.finderx.app.ui.tv.TvFocusArea
+import com.finderx.app.ui.tv.tvDialogInitialFocus
+import com.finderx.app.ui.tv.tvFocusRing
+import com.finderx.app.ui.tv.tvItemKeys
+import com.finderx.app.ui.tv.tvScaled
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -147,8 +156,12 @@ fun FilePaneView(
     modifier: Modifier = Modifier
 ) {
     val finderColors = LocalFinderColors.current
+    val isTv = LocalIsTv.current
     val haptic = LocalHapticFeedback.current
     var isDragHovering by remember { mutableStateOf(false) }
+
+    val effectiveScale = if (isTv) folderIconScale * TvDimensions.ICON_SCALE else folderIconScale
+    val paneKeyPrefix = pane.paneId.name
 
     val dropTarget = remember(pane.activeTab.path) {
         object : DragAndDropTarget {
@@ -183,15 +196,22 @@ fun FilePaneView(
         else -> finderColors.hairline
     }
 
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .border(if (isDragHovering || (dualPaneEnabled && isActive)) 1.5.dp else 0.5.dp, borderColor, RoundedCornerShape(12.dp))
+    val paneInteractionModifier = if (isTv) {
+        Modifier.onFocusChanged { if (it.hasFocus) onActivate() }
+    } else {
+        Modifier
             .dragAndDropTarget(
                 shouldStartDragAndDrop = { event -> event.mimeTypes().contains(ClipDescription.MIMETYPE_TEXT_PLAIN) },
                 target = dropTarget
             )
-            .clickable(onClick = onActivate),
+            .clickable(onClick = onActivate)
+    }
+
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .border(if (isDragHovering || (dualPaneEnabled && isActive)) 1.5.dp else 0.5.dp, borderColor, RoundedCornerShape(12.dp))
+            .then(paneInteractionModifier),
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 0.dp
     ) {
@@ -202,47 +222,86 @@ fun FilePaneView(
                     .fillMaxWidth()
                     .background(finderColors.chromeSurface)
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                    .padding(horizontal = if (isTv) 12.dp else 8.dp, vertical = if (isTv) 7.dp else 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(if (isTv) 8.dp else 6.dp)
             ) {
                 pane.tabs.forEachIndexed { idx, tab ->
                     val selected = idx == pane.activeTabIndex
+                    val tabShape = RoundedCornerShape(7.dp)
                     Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(if (selected) MaterialTheme.colorScheme.surface else Color.Transparent)
-                            .border(
-                                width = if (selected) 0.5.dp else 0.dp,
-                                color = if (selected) finderColors.hairline else Color.Transparent,
-                                shape = RoundedCornerShape(7.dp)
-                            )
-                            .clickable { onActivate(); onSelectTab(idx) }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Text(
-                            text = tab.title,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) MaterialTheme.colorScheme.onSurface else finderColors.secondaryText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        if (pane.tabs.size > 1) {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = "Close tab",
-                                tint = finderColors.secondaryText,
-                                modifier = Modifier
-                                    .size(14.dp)
-                                    .clickable { onCloseTab(idx) }
+                        Row(
+                            modifier = Modifier
+                                .clip(tabShape)
+                                .background(if (selected) MaterialTheme.colorScheme.surface else Color.Transparent)
+                                .border(
+                                    width = if (selected) 0.5.dp else 0.dp,
+                                    color = if (selected) finderColors.hairline else Color.Transparent,
+                                    shape = tabShape
+                                )
+                                .tvFocusRing(
+                                    shape = tabShape,
+                                    area = TvFocusArea.CONTENT,
+                                    focusKey = "${paneKeyPrefix}_tab_$idx"
+                                )
+                                .clickable { onActivate(); onSelectTab(idx) }
+                                .padding(horizontal = if (isTv) 12.dp else 10.dp, vertical = if (isTv) 7.dp else 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = tab.title,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (selected) MaterialTheme.colorScheme.onSurface else finderColors.secondaryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            if (pane.tabs.size > 1 && !isTv) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Close tab",
+                                    tint = finderColors.secondaryText,
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clickable { onCloseTab(idx) }
+                                )
+                            }
+                        }
+                        if (pane.tabs.size > 1 && isTv) {
+                            IconButton(
+                                onClick = { onCloseTab(idx) },
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .tvFocusRing(
+                                        shape = RoundedCornerShape(7.dp),
+                                        area = TvFocusArea.CONTENT,
+                                        focusKey = "${paneKeyPrefix}_tab_close_$idx"
+                                    )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Close tab",
+                                    tint = finderColors.secondaryText,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
-                IconButton(onClick = { onActivate(); onAddTab() }, modifier = Modifier.size(26.dp)) {
-                    Icon(Icons.Outlined.Add, "New Tab", modifier = Modifier.size(16.dp), tint = finderColors.secondaryText)
+                IconButton(
+                    onClick = { onActivate(); onAddTab() },
+                    modifier = Modifier
+                        .size(if (isTv) 38.dp else 26.dp)
+                        .tvFocusRing(
+                            shape = RoundedCornerShape(8.dp),
+                            area = TvFocusArea.CONTENT,
+                            focusKey = "${paneKeyPrefix}_tab_add"
+                        )
+                ) {
+                    Icon(Icons.Outlined.Add, "New Tab", modifier = Modifier.size(16.dp.tvScaled(isTv)), tint = finderColors.secondaryText)
                 }
             }
 
@@ -250,9 +309,11 @@ fun FilePaneView(
 
             // macOS Breadcrumb Path Bar
             BreadcrumbBar(
+                paneKeyPrefix = paneKeyPrefix,
                 currentPath = pane.activeTab.path,
                 isArchive = pane.activeTab.archiveContainerPath != null,
                 isRemote = pane.activeTab.remoteServer != null,
+                isTv = isTv,
                 onNavigatePath = { onActivate(); onNavigatePath(it) }
             )
 
@@ -271,7 +332,11 @@ fun FilePaneView(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
-                    TextButton(onClick = onClearSearch, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                    TextButton(
+                        onClick = onClearSearch,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp), area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_clear_search")
+                    ) {
                         Text("Clear")
                     }
                 }
@@ -284,14 +349,17 @@ fun FilePaneView(
                 exit = fadeOut()
             ) {
                 val selectedItems = pane.selectedItems
+                val actionBtnSize = if (isTv) 42.dp else 32.dp
+                val actionIconSize = 18.dp.tvScaled(isTv)
+                val actionShape = RoundedCornerShape(8.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(finderColors.selectionTint)
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 8.dp, vertical = if (isTv) 6.dp else 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(if (isTv) 6.dp else 2.dp)
                 ) {
                     Text(
                         "${pane.selectedPaths.size} selected",
@@ -299,32 +367,62 @@ fun FilePaneView(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 6.dp)
                     )
-                    IconButton(onClick = onSelectAll, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.SelectAll, "Select all", modifier = Modifier.size(18.dp)) }
-                    IconButton(onClick = onCopySelected, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.ContentCopy, "Copy", modifier = Modifier.size(18.dp)) }
-                    IconButton(onClick = onCutSelected, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.ContentCut, "Cut", modifier = Modifier.size(18.dp)) }
+                    IconButton(onClick = onSelectAll, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_all")) {
+                        Icon(Icons.Outlined.SelectAll, "Select all", modifier = Modifier.size(actionIconSize))
+                    }
+                    IconButton(onClick = onCopySelected, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_copy")) {
+                        Icon(Icons.Outlined.ContentCopy, "Copy", modifier = Modifier.size(actionIconSize))
+                    }
+                    IconButton(onClick = onCutSelected, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_cut")) {
+                        Icon(Icons.Outlined.ContentCut, "Cut", modifier = Modifier.size(actionIconSize))
+                    }
                     if (dualPaneEnabled) {
-                        TextButton(onClick = onCopyToOtherPane, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                            Icon(Icons.Outlined.SwapHoriz, null, modifier = Modifier.size(16.dp))
+                        TextButton(
+                            onClick = onCopyToOtherPane,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_copy_other")
+                        ) {
+                            Icon(Icons.Outlined.SwapHoriz, null, modifier = Modifier.size(16.dp.tvScaled(isTv)))
                             Spacer(Modifier.width(4.dp))
                             Text("Copy to Other", style = MaterialTheme.typography.labelMedium)
                         }
-                        TextButton(onClick = onMoveToOtherPane, contentPadding = PaddingValues(horizontal = 8.dp)) {
-                            Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null, modifier = Modifier.size(16.dp))
+                        TextButton(
+                            onClick = onMoveToOtherPane,
+                            contentPadding = PaddingValues(horizontal = 8.dp),
+                            modifier = Modifier.tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_move_other")
+                        ) {
+                            Icon(Icons.AutoMirrored.Outlined.DriveFileMove, null, modifier = Modifier.size(16.dp.tvScaled(isTv)))
                             Spacer(Modifier.width(4.dp))
                             Text("Move to Other", style = MaterialTheme.typography.labelMedium)
                         }
                     }
-                    IconButton(onClick = { onCompressSelected(selectedItems) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.Archive, "Compress", modifier = Modifier.size(18.dp)) }
-                    if (selectedItems.size == 1) {
-                        IconButton(onClick = { onRenameSingle(selectedItems.first()) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.DriveFileRenameOutline, "Rename", modifier = Modifier.size(18.dp)) }
-                        IconButton(onClick = { onProperties(selectedItems.first()) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.Info, "Properties", modifier = Modifier.size(18.dp)) }
-                    } else if (selectedItems.size > 1) {
-                        IconButton(onClick = { onBatchRename(selectedItems) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.DriveFileRenameOutline, "Batch rename", modifier = Modifier.size(18.dp)) }
+                    IconButton(onClick = { onCompressSelected(selectedItems) }, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_zip")) {
+                        Icon(Icons.Outlined.Archive, "Compress", modifier = Modifier.size(actionIconSize))
                     }
-                    IconButton(onClick = { onWifiShareItems(selectedItems) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.WifiTethering, "Wi-Fi Share", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp)) }
-                    IconButton(onClick = { onShareItems(selectedItems) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.Share, "Share", modifier = Modifier.size(18.dp)) }
-                    IconButton(onClick = onDeleteSelected, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.DeleteOutline, "Delete", tint = Color(0xFFFF3B30), modifier = Modifier.size(18.dp)) }
-                    IconButton(onClick = onClearSelection, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.Close, "Cancel selection", modifier = Modifier.size(18.dp)) }
+                    if (selectedItems.size == 1) {
+                        IconButton(onClick = { onRenameSingle(selectedItems.first()) }, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_ren")) {
+                            Icon(Icons.Outlined.DriveFileRenameOutline, "Rename", modifier = Modifier.size(actionIconSize))
+                        }
+                        IconButton(onClick = { onProperties(selectedItems.first()) }, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_info")) {
+                            Icon(Icons.Outlined.Info, "Properties", modifier = Modifier.size(actionIconSize))
+                        }
+                    } else if (selectedItems.size > 1) {
+                        IconButton(onClick = { onBatchRename(selectedItems) }, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_bren")) {
+                            Icon(Icons.Outlined.DriveFileRenameOutline, "Batch rename", modifier = Modifier.size(actionIconSize))
+                        }
+                    }
+                    IconButton(onClick = { onWifiShareItems(selectedItems) }, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_wifi")) {
+                        Icon(Icons.Outlined.WifiTethering, "Wi-Fi Share", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(actionIconSize))
+                    }
+                    IconButton(onClick = { onShareItems(selectedItems) }, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_share")) {
+                        Icon(Icons.Outlined.Share, "Share", modifier = Modifier.size(actionIconSize))
+                    }
+                    IconButton(onClick = onDeleteSelected, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_del")) {
+                        Icon(Icons.Outlined.DeleteOutline, "Delete", tint = Color(0xFFFF3B30), modifier = Modifier.size(actionIconSize))
+                    }
+                    IconButton(onClick = onClearSelection, modifier = Modifier.size(actionBtnSize).tvFocusRing(actionShape, area = TvFocusArea.CONTENT, focusKey = "${paneKeyPrefix}_sel_clear")) {
+                        Icon(Icons.Outlined.Close, "Cancel selection", modifier = Modifier.size(actionIconSize))
+                    }
                 }
             }
 
@@ -335,7 +433,7 @@ fun FilePaneView(
                 when {
                     pane.isLoading -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(28.dp))
+                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(28.dp.tvScaled(isTv)))
                         }
                     }
                     pane.errorMessage != null -> {
@@ -359,28 +457,31 @@ fun FilePaneView(
                         )
                     }
                     pane.viewMode == ViewMode.ICONS -> {
-                        val gridMinSize = (104f * folderIconScale).toInt().coerceIn(74, 196).dp
-                        val gridIconDp = (52f * folderIconScale).toInt().coerceIn(34, 108)
+                        val gridMinSize = (104f * effectiveScale).toInt().coerceIn(74, 220).dp
+                        val gridIconDp = (52f * effectiveScale).toInt().coerceIn(34, 120)
                         LazyVerticalGrid(
                             columns = GridCells.Adaptive(minSize = gridMinSize),
-                            contentPadding = PaddingValues(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(if (isTv) 14.dp else 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (isTv) 12.dp else 8.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(pane.displayedItems, key = { it.path }) { item ->
                                 val selected = item.path in pane.selectedPaths
                                 FileGridCell(
+                                    paneKeyPrefix = paneKeyPrefix,
                                     item = item,
                                     selected = selected,
+                                    isTv = isTv,
                                     iconSizeDp = gridIconDp,
                                     dragPaths = if (selected) pane.selectedPaths.toList() else listOf(item.path),
                                     onClick = { onActivate(); onItemClick(item) },
-                                    onLongClick = {
+                                    onLongClickPhone = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onActivate()
                                         if (pane.selectedPaths.isEmpty()) onToggleSelect(item.path) else onQuickLook(item)
                                     },
+                                    onToggleSelect = { onActivate(); onToggleSelect(item.path) },
                                     onQuickLook = { onQuickLook(item) },
                                     onProperties = { onProperties(item) },
                                     onRename = { onRenameSingle(item) },
@@ -399,23 +500,26 @@ fun FilePaneView(
                         }
                     }
                     else -> {
-                        val listIconDp = (36f * folderIconScale).toInt().coerceIn(24, 68)
-                        val rowVertPadDp = (8f * folderIconScale).toInt().coerceIn(5, 14)
+                        val listIconDp = (36f * effectiveScale).toInt().coerceIn(24, 78)
+                        val rowVertPadDp = (8f * effectiveScale).toInt().coerceIn(5, 16)
                         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 4.dp)) {
                             items(pane.displayedItems, key = { it.path }) { item ->
                                 val selected = item.path in pane.selectedPaths
                                 FileListRow(
+                                    paneKeyPrefix = paneKeyPrefix,
                                     item = item,
                                     selected = selected,
+                                    isTv = isTv,
                                     iconSizeDp = listIconDp,
                                     verticalPaddingDp = rowVertPadDp,
                                     dragPaths = if (selected) pane.selectedPaths.toList() else listOf(item.path),
                                     onClick = { onActivate(); onItemClick(item) },
-                                    onLongClick = {
+                                    onLongClickPhone = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         onActivate()
                                         onToggleSelect(item.path)
                                     },
+                                    onToggleSelect = { onActivate(); onToggleSelect(item.path) },
                                     onQuickLook = { onQuickLook(item) },
                                     onProperties = { onProperties(item) },
                                     onRename = { onRenameSingle(item) },
@@ -447,7 +551,7 @@ fun FilePaneView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(finderColors.chromeSurface)
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .padding(horizontal = 12.dp, vertical = if (isTv) 6.dp else 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -460,6 +564,12 @@ fun FilePaneView(
                 )
                 if (isDragHovering) {
                     Text("Drop here to copy", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                } else if (isTv) {
+                    Text(
+                        "Hold OK or Menu for options • Y for Dual Pane",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = finderColors.secondaryText
+                    )
                 }
             }
         }
@@ -468,9 +578,11 @@ fun FilePaneView(
 
 @Composable
 private fun BreadcrumbBar(
+    paneKeyPrefix: String,
     currentPath: String,
     isArchive: Boolean,
     isRemote: Boolean,
+    isTv: Boolean,
     onNavigatePath: (String) -> Unit
 ) {
     val finderColors = LocalFinderColors.current
@@ -495,23 +607,36 @@ private fun BreadcrumbBar(
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
             .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = if (isTv) 8.dp else 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         segments.forEachIndexed { idx, (fullPath, label) ->
             val isLast = idx == segments.lastIndex
+            val clickableEnabled = !isLast && !isArchive && !isRemote
+            val segShape = RoundedCornerShape(6.dp)
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = if (isLast) FontWeight.SemiBold else FontWeight.Normal,
                 color = if (isLast) MaterialTheme.colorScheme.onSurface else finderColors.secondaryText,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(5.dp))
-                    .clickable(enabled = !isLast && !isArchive && !isRemote) { onNavigatePath(fullPath) }
-                    .padding(horizontal = 5.dp, vertical = 2.dp)
+                    .clip(segShape)
+                    .then(
+                        if (isTv && clickableEnabled) {
+                            Modifier.tvFocusRing(
+                                shape = segShape,
+                                area = TvFocusArea.CONTENT,
+                                focusKey = "${paneKeyPrefix}_bc_$idx"
+                            )
+                        } else {
+                            Modifier
+                        }
+                    )
+                    .clickable(enabled = clickableEnabled) { onNavigatePath(fullPath) }
+                    .padding(horizontal = if (isTv) 8.dp else 5.dp, vertical = if (isTv) 4.dp else 2.dp)
             )
             if (!isLast) {
-                Icon(Icons.Outlined.ChevronRight, null, tint = finderColors.secondaryText, modifier = Modifier.size(14.dp))
+                Icon(Icons.Outlined.ChevronRight, null, tint = finderColors.secondaryText, modifier = Modifier.size(14.dp.tvScaled(isTv)))
             }
         }
     }
@@ -520,13 +645,16 @@ private fun BreadcrumbBar(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileListRow(
+    paneKeyPrefix: String,
     item: FileItem,
     selected: Boolean,
+    isTv: Boolean,
     iconSizeDp: Int,
     verticalPaddingDp: Int,
     dragPaths: List<String>,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onLongClickPhone: () -> Unit,
+    onToggleSelect: () -> Unit,
     onQuickLook: () -> Unit,
     onProperties: () -> Unit,
     onRename: () -> Unit,
@@ -546,7 +674,7 @@ private fun FileListRow(
     val dateFmt = remember { SimpleDateFormat("MMM d, yyyy HH:mm", Locale.getDefault()) }
 
     val dragTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-    val dragModifier = if (!item.isRemote && !item.isArchiveEntry && !item.path.startsWith("content://")) {
+    val dragModifier = if (!isTv && !item.isRemote && !item.isArchiveEntry && !item.path.startsWith("content://")) {
         Modifier.dragAndDropSource(
             drawDragDecoration = {
                 drawRoundRect(color = dragTint, cornerRadius = CornerRadius(18f, 18f))
@@ -565,15 +693,32 @@ private fun FileListRow(
         }
     } else Modifier
 
+    val rowShape = RoundedCornerShape(10.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (isTv) Modifier.heightIn(min = 56.dp) else Modifier)
             .then(dragModifier)
+            .clip(if (isTv) rowShape else RoundedCornerShape(0.dp))
             .background(if (selected) finderColors.selectionTint else Color.Transparent)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(horizontal = 12.dp, vertical = verticalPaddingDp.dp),
+            .tvFocusRing(
+                shape = rowShape,
+                area = TvFocusArea.CONTENT,
+                focusKey = "${paneKeyPrefix}_row_${item.path}",
+                scaleOnFocus = 1.01f
+            )
+            .tvItemKeys(
+                isTv = isTv,
+                onOpenMenu = { showMenu = true },
+                onQuickLook = onQuickLook
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { if (isTv) showMenu = true else onLongClickPhone() }
+            )
+            .padding(horizontal = if (isTv) 16.dp else 12.dp, vertical = verticalPaddingDp.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (isTv) 14.dp else 10.dp)
     ) {
         FileThumbnailOrIcon(item = item, sizeDp = iconSizeDp)
 
@@ -588,7 +733,7 @@ private fun FileListRow(
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 item.tagColor?.let { tag ->
-                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(tag.colorHex)))
+                    Box(modifier = Modifier.size(8.dp.tvScaled(isTv)).clip(CircleShape).background(Color(tag.colorHex)))
                 }
             }
             val meta = if (item.isDirectory) {
@@ -600,8 +745,8 @@ private fun FileListRow(
         }
 
         if (selected) {
-            Icon(Icons.Outlined.CheckCircle, "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-        } else {
+            Icon(Icons.Outlined.CheckCircle, "Selected", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp.tvScaled(isTv)))
+        } else if (!isTv) {
             IconButton(onClick = onQuickLook, modifier = Modifier.size(30.dp)) {
                 Icon(Icons.Outlined.RemoveRedEye, "Quick Look", tint = finderColors.secondaryText, modifier = Modifier.size(18.dp))
             }
@@ -612,7 +757,36 @@ private fun FileListRow(
                 ItemContextMenu(
                     expanded = showMenu,
                     item = item,
+                    selected = selected,
+                    isTv = isTv,
                     onDismiss = { showMenu = false },
+                    onToggleSelect = onToggleSelect,
+                    onQuickLook = onQuickLook,
+                    onProperties = onProperties,
+                    onRename = onRename,
+                    onDelete = onDelete,
+                    onCompress = onCompress,
+                    onExtract = onExtract,
+                    onShare = onShare,
+                    onWifiShare = onWifiShare,
+                    onInstallApk = onInstallApk,
+                    onOpenWith = onOpenWith,
+                    onOpenAs = onOpenAs,
+                    onCreateShortcut = onCreateShortcut,
+                    onSetTag = onSetTag
+                )
+            }
+        }
+
+        if (isTv) {
+            Box {
+                ItemContextMenu(
+                    expanded = showMenu,
+                    item = item,
+                    selected = selected,
+                    isTv = true,
+                    onDismiss = { showMenu = false },
+                    onToggleSelect = onToggleSelect,
                     onQuickLook = onQuickLook,
                     onProperties = onProperties,
                     onRename = onRename,
@@ -635,12 +809,15 @@ private fun FileListRow(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FileGridCell(
+    paneKeyPrefix: String,
     item: FileItem,
     selected: Boolean,
+    isTv: Boolean,
     iconSizeDp: Int,
     dragPaths: List<String>,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
+    onLongClickPhone: () -> Unit,
+    onToggleSelect: () -> Unit,
     onQuickLook: () -> Unit,
     onProperties: () -> Unit,
     onRename: () -> Unit,
@@ -659,7 +836,7 @@ private fun FileGridCell(
     var showMenu by remember { mutableStateOf(false) }
 
     val dragTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
-    val dragModifier = if (!item.isRemote && !item.isArchiveEntry && !item.path.startsWith("content://")) {
+    val dragModifier = if (!isTv && !item.isRemote && !item.isArchiveEntry && !item.path.startsWith("content://")) {
         Modifier.dragAndDropSource(
             drawDragDecoration = {
                 drawRoundRect(color = dragTint, cornerRadius = CornerRadius(20f, 20f))
@@ -678,27 +855,47 @@ private fun FileGridCell(
         }
     } else Modifier
 
+    val cellShape = RoundedCornerShape(10.dp)
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(cellShape)
             .then(dragModifier)
             .background(if (selected) finderColors.selectionTint else Color.Transparent)
-            .border(if (selected) 1.dp else 0.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(10.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(8.dp)
+            .border(if (selected) 1.dp else 0.dp, if (selected) MaterialTheme.colorScheme.primary else Color.Transparent, cellShape)
+            .tvFocusRing(
+                shape = cellShape,
+                area = TvFocusArea.CONTENT,
+                focusKey = "${paneKeyPrefix}_grid_${item.path}",
+                scaleOnFocus = 1.03f
+            )
+            .tvItemKeys(
+                isTv = isTv,
+                onOpenMenu = { showMenu = true },
+                onQuickLook = onQuickLook
+            )
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = { if (isTv) showMenu = true else onLongClickPhone() }
+            )
+            .padding(if (isTv) 12.dp else 8.dp)
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 Box(modifier = Modifier.align(Alignment.Center)) {
                     FileThumbnailOrIcon(item = item, sizeDp = iconSizeDp)
                 }
-                IconButton(onClick = { showMenu = true }, modifier = Modifier.align(Alignment.TopEnd).size(22.dp)) {
-                    Icon(Icons.Outlined.MoreHoriz, "Actions", tint = finderColors.secondaryText, modifier = Modifier.size(16.dp))
+                if (!isTv) {
+                    IconButton(onClick = { showMenu = true }, modifier = Modifier.align(Alignment.TopEnd).size(22.dp)) {
+                        Icon(Icons.Outlined.MoreHoriz, "Actions", tint = finderColors.secondaryText, modifier = Modifier.size(16.dp))
+                    }
                 }
                 ItemContextMenu(
                     expanded = showMenu,
                     item = item,
+                    selected = selected,
+                    isTv = isTv,
                     onDismiss = { showMenu = false },
+                    onToggleSelect = onToggleSelect,
                     onQuickLook = onQuickLook,
                     onProperties = onProperties,
                     onRename = onRename,
@@ -748,7 +945,10 @@ private fun FileThumbnailOrIcon(item: FileItem, sizeDp: Int) {
 private fun ItemContextMenu(
     expanded: Boolean,
     item: FileItem,
+    selected: Boolean,
+    isTv: Boolean,
     onDismiss: () -> Unit,
+    onToggleSelect: () -> Unit,
     onQuickLook: () -> Unit,
     onProperties: () -> Unit,
     onRename: () -> Unit,
@@ -763,41 +963,60 @@ private fun ItemContextMenu(
     onCreateShortcut: () -> Unit,
     onSetTag: (TagColor?) -> Unit
 ) {
+    val itemMod = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         if (item.category == FileCategory.APK) {
             DropdownMenuItem(
                 text = { Text("Install App", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary) },
                 leadingIcon = { Icon(Icons.Outlined.Android, null, tint = MaterialTheme.colorScheme.primary) },
-                onClick = { onDismiss(); onInstallApk() }
+                onClick = { onDismiss(); onInstallApk() },
+                modifier = Modifier.tvDialogInitialFocus().tvFocusRing(RoundedCornerShape(6.dp))
             )
         }
-        DropdownMenuItem(text = { Text("Quick Look") }, leadingIcon = { Icon(Icons.Outlined.RemoveRedEye, null) }, onClick = { onDismiss(); onQuickLook() })
+        DropdownMenuItem(
+            text = { Text("Quick Look") },
+            leadingIcon = { Icon(Icons.Outlined.RemoveRedEye, null) },
+            onClick = { onDismiss(); onQuickLook() },
+            modifier = Modifier.tvDialogInitialFocus(item.category != FileCategory.APK).tvFocusRing(RoundedCornerShape(6.dp))
+        )
+        if (isTv) {
+            DropdownMenuItem(
+                text = { Text(if (selected) "Deselect Item" else "Select Item") },
+                leadingIcon = { Icon(Icons.Outlined.SelectAll, null) },
+                onClick = { onDismiss(); onToggleSelect() },
+                modifier = itemMod
+            )
+        }
         if (!item.isDirectory) {
-            DropdownMenuItem(text = { Text("Open With...") }, leadingIcon = { Icon(Icons.Outlined.OpenInNew, null) }, onClick = { onDismiss(); onOpenWith() })
-            DropdownMenuItem(text = { Text("Edit as Text / Code") }, onClick = { onDismiss(); onOpenAs(ViewerType.CODE_EDITOR) })
-            DropdownMenuItem(text = { Text("Inspect in Hex Viewer") }, onClick = { onDismiss(); onOpenAs(ViewerType.HEX) })
+            DropdownMenuItem(text = { Text("Open With...") }, leadingIcon = { Icon(Icons.Outlined.OpenInNew, null) }, onClick = { onDismiss(); onOpenWith() }, modifier = itemMod)
+            DropdownMenuItem(text = { Text("Edit as Text / Code") }, onClick = { onDismiss(); onOpenAs(ViewerType.CODE_EDITOR) }, modifier = itemMod)
+            DropdownMenuItem(text = { Text("Inspect in Hex Viewer") }, onClick = { onDismiss(); onOpenAs(ViewerType.HEX) }, modifier = itemMod)
             if (item.category == FileCategory.HTML) {
-                DropdownMenuItem(text = { Text("Open HTML Viewer") }, onClick = { onDismiss(); onOpenAs(ViewerType.HTML) })
+                DropdownMenuItem(text = { Text("Open HTML Viewer") }, onClick = { onDismiss(); onOpenAs(ViewerType.HTML) }, modifier = itemMod)
             }
         }
         if (item.isArchiveFile) {
-            DropdownMenuItem(text = { Text("Extract Here") }, leadingIcon = { Icon(Icons.Outlined.Unarchive, null) }, onClick = { onDismiss(); onExtract(false) })
-            DropdownMenuItem(text = { Text("Extract to Folder") }, leadingIcon = { Icon(Icons.Outlined.FolderZip, null) }, onClick = { onDismiss(); onExtract(true) })
+            DropdownMenuItem(text = { Text("Extract Here") }, leadingIcon = { Icon(Icons.Outlined.Unarchive, null) }, onClick = { onDismiss(); onExtract(false) }, modifier = itemMod)
+            DropdownMenuItem(text = { Text("Extract to Folder") }, leadingIcon = { Icon(Icons.Outlined.FolderZip, null) }, onClick = { onDismiss(); onExtract(true) }, modifier = itemMod)
         }
-        DropdownMenuItem(text = { Text("Compress...") }, leadingIcon = { Icon(Icons.Outlined.Archive, null) }, onClick = { onDismiss(); onCompress() })
-        DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) }, onClick = { onDismiss(); onRename() })
-        DropdownMenuItem(text = { Text("Get Info / Checksums") }, leadingIcon = { Icon(Icons.Outlined.Info, null) }, onClick = { onDismiss(); onProperties() })
-        DropdownMenuItem(text = { Text("Send via Wi-Fi Share") }, leadingIcon = { Icon(Icons.Outlined.WifiTethering, null) }, onClick = { onDismiss(); onWifiShare() })
-        DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = { onDismiss(); onShare() })
-        DropdownMenuItem(text = { Text("Create Home Shortcut") }, leadingIcon = { Icon(Icons.Outlined.Shortcut, null) }, onClick = { onDismiss(); onCreateShortcut() })
+        DropdownMenuItem(text = { Text("Compress...") }, leadingIcon = { Icon(Icons.Outlined.Archive, null) }, onClick = { onDismiss(); onCompress() }, modifier = itemMod)
+        DropdownMenuItem(text = { Text("Rename") }, leadingIcon = { Icon(Icons.Outlined.DriveFileRenameOutline, null) }, onClick = { onDismiss(); onRename() }, modifier = itemMod)
+        DropdownMenuItem(text = { Text("Get Info / Checksums") }, leadingIcon = { Icon(Icons.Outlined.Info, null) }, onClick = { onDismiss(); onProperties() }, modifier = itemMod)
+        DropdownMenuItem(text = { Text("Send via Wi-Fi Share") }, leadingIcon = { Icon(Icons.Outlined.WifiTethering, null) }, onClick = { onDismiss(); onWifiShare() }, modifier = itemMod)
+        DropdownMenuItem(text = { Text("Share") }, leadingIcon = { Icon(Icons.Outlined.Share, null) }, onClick = { onDismiss(); onShare() }, modifier = itemMod)
+        if (!isTv) {
+            DropdownMenuItem(text = { Text("Create Home Shortcut") }, leadingIcon = { Icon(Icons.Outlined.Shortcut, null) }, onClick = { onDismiss(); onCreateShortcut() })
+        }
         DropdownMenuItem(
             text = { Text(if (item.tagColor != null) "Clear Color Tag" else "Tag Blue") },
-            onClick = { onDismiss(); onSetTag(if (item.tagColor != null) null else TagColor.BLUE) }
+            onClick = { onDismiss(); onSetTag(if (item.tagColor != null) null else TagColor.BLUE) },
+            modifier = itemMod
         )
         DropdownMenuItem(
             text = { Text("Delete", color = Color(0xFFFF3B30)) },
             leadingIcon = { Icon(Icons.Outlined.DeleteOutline, null, tint = Color(0xFFFF3B30)) },
-            onClick = { onDismiss(); onDelete() }
+            onClick = { onDismiss(); onDelete() },
+            modifier = itemMod
         )
     }
 }

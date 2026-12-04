@@ -1,5 +1,6 @@
 package com.finderx.app.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
@@ -37,8 +39,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.finderx.app.data.model.CloudProviderStub
@@ -47,6 +52,9 @@ import com.finderx.app.data.model.SavedServer
 import com.finderx.app.data.network.RemoteFileClient
 import com.finderx.app.data.preferences.SecureCredentialStore
 import com.finderx.app.ui.theme.LocalFinderColors
+import com.finderx.app.ui.tv.TvFocusArea
+import com.finderx.app.ui.tv.tvDialogInitialFocus
+import com.finderx.app.ui.tv.tvFocusRing
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -62,6 +70,7 @@ fun NetworkClientScreen(
     val scope = rememberCoroutineScope()
     val servers by credentialStore.servers.collectAsState()
     var showAddDialog by remember { mutableStateOf(false) }
+    val btnShape = RoundedCornerShape(8.dp)
 
     Column(
         modifier = Modifier
@@ -75,7 +84,10 @@ fun NetworkClientScreen(
                 Text("Network Connections", style = MaterialTheme.typography.headlineMedium)
                 Text("FTP, FTPS, SFTP, SMB/CIFS & WebDAV • Credentials encrypted", style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText)
             }
-            Button(onClick = { showAddDialog = true }) {
+            Button(
+                onClick = { showAddDialog = true },
+                modifier = Modifier.tvFocusRing(btnShape, area = TvFocusArea.CONTENT, focusKey = "net_add")
+            ) {
                 Icon(Icons.Outlined.Add, null)
                 Text("Add Server")
             }
@@ -101,20 +113,29 @@ fun NetworkClientScreen(
                             Text(server.displayName, style = MaterialTheme.typography.titleMedium)
                             Text("${server.protocol.label} • ${server.host}:${server.port}${server.basePath}", style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText)
                         }
-                        OutlinedButton(onClick = {
-                            scope.launch {
-                                onMessage("Testing ${server.displayName}...")
-                                remoteClient.testConnection(server).fold(
-                                    onSuccess = { onMessage("Connection successful: ${server.displayName}") },
-                                    onFailure = { onMessage("Connection failed: ${it.message}") }
-                                )
-                            }
-                        }) { Text("Test") }
-                        Button(onClick = { onConnectServer(server) }) { Text("Browse") }
-                        IconButton(onClick = {
-                            credentialStore.deleteServer(server.id)
-                            onMessage("Removed ${server.displayName}")
-                        }) { Icon(Icons.Outlined.DeleteOutline, "Delete", tint = Color(0xFFFF3B30)) }
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    onMessage("Testing ${server.displayName}...")
+                                    remoteClient.testConnection(server).fold(
+                                        onSuccess = { onMessage("Connection successful: ${server.displayName}") },
+                                        onFailure = { onMessage("Connection failed: ${it.message}") }
+                                    )
+                                }
+                            },
+                            modifier = Modifier.tvFocusRing(btnShape)
+                        ) { Text("Test") }
+                        Button(
+                            onClick = { onConnectServer(server) },
+                            modifier = Modifier.tvFocusRing(btnShape)
+                        ) { Text("Browse") }
+                        IconButton(
+                            onClick = {
+                                credentialStore.deleteServer(server.id)
+                                onMessage("Removed ${server.displayName}")
+                            },
+                            modifier = Modifier.tvFocusRing(btnShape)
+                        ) { Icon(Icons.Outlined.DeleteOutline, "Delete", tint = Color(0xFFFF3B30)) }
                     }
                 }
             }
@@ -162,6 +183,7 @@ private fun AddNetworkServerDialog(
     var basePath by remember { mutableStateOf("/") }
     var smbDomain by remember { mutableStateOf("") }
     var useHttps by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(8.dp)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -173,23 +195,83 @@ private fun AddNetworkServerDialog(
                         FilterChip(
                             selected = protocol == p,
                             onClick = { protocol = p; port = p.defaultPort.toString() },
-                            label = { Text(p.name) }
+                            label = { Text(p.name) },
+                            modifier = Modifier.tvFocusRing(shape)
                         )
                     }
                 }
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Display Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Display Name") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth().tvDialogInitialFocus().tvFocusRing(shape)
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = host, onValueChange = { host = it }, label = { Text("Host / IP") }, singleLine = true, modifier = Modifier.weight(2f))
-                    OutlinedTextField(value = port, onValueChange = { port = it }, label = { Text("Port") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(
+                        value = host,
+                        onValueChange = { host = it },
+                        label = { Text("Host / IP") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        modifier = Modifier.weight(2f).tvFocusRing(shape)
+                    )
+                    OutlinedTextField(
+                        value = port,
+                        onValueChange = { port = it },
+                        label = { Text("Port") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                        modifier = Modifier.weight(1f).tvFocusRing(shape)
+                    )
                 }
-                OutlinedTextField(value = basePath, onValueChange = { basePath = it }, label = { Text(if (protocol == NetworkProtocol.SMB) "Share Path (e.g. /Users)" else "Remote Path") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Username") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = basePath,
+                    onValueChange = { basePath = it },
+                    label = { Text(if (protocol == NetworkProtocol.SMB) "Share Path (e.g. /Users)" else "Remote Path") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth().tvFocusRing(shape)
+                )
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text("Username") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth().tvFocusRing(shape)
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().tvFocusRing(shape)
+                )
                 if (protocol == NetworkProtocol.SMB) {
-                    OutlinedTextField(value = smbDomain, onValueChange = { smbDomain = it }, label = { Text("SMB Domain (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = smbDomain,
+                        onValueChange = { smbDomain = it },
+                        label = { Text("SMB Domain (optional)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        modifier = Modifier.fillMaxWidth().tvFocusRing(shape)
+                    )
                 }
                 if (protocol == NetworkProtocol.WEBDAV) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(shape)
+                            .tvFocusRing(shape)
+                            .clickable { useHttps = !useHttps }
+                            .padding(vertical = 4.dp, horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text("Use HTTPS")
                         Switch(checked = useHttps, onCheckedChange = { useHttps = it })
                     }
@@ -214,9 +296,12 @@ private fun AddNetworkServerDialog(
                             useHttps = useHttps
                         )
                     )
-                }
+                },
+                modifier = Modifier.tvFocusRing(shape)
             ) { Text("Save") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(shape)) { Text("Cancel") }
+        }
     )
 }

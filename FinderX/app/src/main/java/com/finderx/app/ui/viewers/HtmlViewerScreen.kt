@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Javascript
@@ -42,7 +44,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.ui.components.MacTrafficLights
 import com.finderx.app.ui.theme.FinderMono
+import com.finderx.app.ui.theme.FinderTvMono
 import com.finderx.app.ui.theme.LocalFinderColors
+import com.finderx.app.ui.tv.LocalIsTv
+import com.finderx.app.ui.tv.TvDimensions
+import com.finderx.app.ui.tv.tvDialogInitialFocus
+import com.finderx.app.ui.tv.tvFocusRing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -55,6 +62,7 @@ fun HtmlViewerScreen(
     onEditSource: () -> Unit
 ) {
     val finderColors = LocalFinderColors.current
+    val isTv = LocalIsTv.current
     var jsEnabled by remember { mutableStateOf(false) }
     var viewSource by remember { mutableStateOf(false) }
     var textZoom by remember { mutableIntStateOf(100) }
@@ -69,7 +77,15 @@ fun HtmlViewerScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .then(
+                if (isTv) Modifier.padding(horizontal = TvDimensions.overscanHorizontal, vertical = TvDimensions.overscanVertical)
+                else Modifier
+            )
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -78,7 +94,16 @@ fun HtmlViewerScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            MacTrafficLights(onClose = onClose)
+            if (isTv) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.tvDialogInitialFocus().tvFocusRing(shape = RoundedCornerShape(8.dp))
+                ) {
+                    Icon(Icons.Outlined.Close, "Close")
+                }
+            } else {
+                MacTrafficLights(onClose = onClose)
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(file.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
@@ -87,30 +112,30 @@ fun HtmlViewerScreen(
                     color = finderColors.secondaryText
                 )
             }
-            IconButton(onClick = { jsEnabled = !jsEnabled; reloadNonce++ }) {
+            IconButton(modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)), onClick = { jsEnabled = !jsEnabled; reloadNonce++ }) {
                 Icon(
                     Icons.Outlined.Javascript,
                     "Toggle JavaScript",
                     tint = if (jsEnabled) MaterialTheme.colorScheme.primary else finderColors.secondaryText
                 )
             }
-            IconButton(onClick = { viewSource = !viewSource }) {
+            IconButton(modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)), onClick = { viewSource = !viewSource }) {
                 Icon(
                     Icons.Outlined.Code,
                     "View Source",
                     tint = if (viewSource) MaterialTheme.colorScheme.primary else finderColors.secondaryText
                 )
             }
-            IconButton(onClick = { textZoom = (textZoom - 10).coerceAtLeast(50) }) {
+            IconButton(modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)), onClick = { textZoom = (textZoom - 10).coerceAtLeast(50) }) {
                 Icon(Icons.Outlined.ZoomOut, "Zoom Out")
             }
-            IconButton(onClick = { textZoom = (textZoom + 10).coerceAtMost(250) }) {
+            IconButton(modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)), onClick = { textZoom = (textZoom + 10).coerceAtMost(250) }) {
                 Icon(Icons.Outlined.ZoomIn, "Zoom In")
             }
-            IconButton(onClick = { reloadNonce++ }) {
+            IconButton(modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)), onClick = { reloadNonce++ }) {
                 Icon(Icons.Outlined.Refresh, "Reload")
             }
-            IconButton(onClick = onEditSource) {
+            IconButton(modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)), onClick = onEditSource) {
                 Icon(Icons.Outlined.Edit, "Edit HTML")
             }
         }
@@ -120,7 +145,7 @@ fun HtmlViewerScreen(
             if (viewSource) {
                 Text(
                     text = sourceText,
-                    style = FinderMono,
+                    style = if (isTv) FinderTvMono else FinderMono,
                     modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)
                 )
             } else {

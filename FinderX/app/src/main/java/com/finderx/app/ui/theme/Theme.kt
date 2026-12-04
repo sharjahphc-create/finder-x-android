@@ -13,6 +13,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.finderx.app.data.model.ThemeMode
+import com.finderx.app.ui.tv.LocalIsTv
 
 @Immutable
 data class FinderExtendedColors(
@@ -27,7 +28,7 @@ val LocalFinderColors = staticCompositionLocalOf {
 private val FinderShapes = Shapes(small = RoundedCornerShape(8.dp), medium = RoundedCornerShape(12.dp), large = RoundedCornerShape(16.dp))
 
 @Composable
-fun FinderXTheme(themeMode: ThemeMode, accentColorHex: Long, content: @Composable () -> Unit) {
+fun FinderXTheme(themeMode: ThemeMode, accentColorHex: Long, isTv: Boolean = false, content: @Composable () -> Unit) {
     val isDark = when (themeMode) { ThemeMode.SYSTEM -> isSystemInDarkTheme(); ThemeMode.LIGHT -> false; ThemeMode.DARK -> true }
     val accent = Color(accentColorHex)
     val colorScheme = if (isDark) darkColorScheme(
@@ -49,7 +50,15 @@ fun FinderXTheme(themeMode: ThemeMode, accentColorHex: Long, content: @Composabl
         if (isDark) DarkSecondaryText else LightSecondaryText,
         isDark
     )
-    CompositionLocalProvider(LocalFinderColors provides extended) {
-        MaterialTheme(colorScheme = colorScheme, typography = FinderTypography, shapes = FinderShapes, content = content)
+    CompositionLocalProvider(
+        LocalFinderColors provides extended,
+        LocalIsTv provides isTv
+    ) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = if (isTv) FinderTvTypography else FinderTypography,
+            shapes = FinderShapes,
+            content = content
+        )
     }
 }

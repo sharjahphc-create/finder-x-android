@@ -1,5 +1,6 @@
 package com.finderx.app.ui.components
 
+import android.view.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,8 +46,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,6 +60,12 @@ import com.finderx.app.data.model.SortField
 import com.finderx.app.data.model.SortOrder
 import com.finderx.app.data.model.ViewMode
 import com.finderx.app.ui.theme.LocalFinderColors
+import com.finderx.app.ui.tv.LocalIsTv
+import com.finderx.app.ui.tv.LocalTvFocusController
+import com.finderx.app.ui.tv.TvFocusArea
+import com.finderx.app.ui.tv.tvDialogInitialFocus
+import com.finderx.app.ui.tv.tvFocusRing
+import com.finderx.app.ui.tv.tvScaled
 
 @Composable
 fun FinderTopBar(
@@ -72,24 +83,94 @@ fun FinderTopBar(
     onBookmarkCurrent: () -> Unit, onRefresh: () -> Unit
 ) {
     val finderColors = LocalFinderColors.current
+    val isTv = LocalIsTv.current
+    val tvFocusController = LocalTvFocusController.current
     var showOverflow by remember { mutableStateOf(false) }
     var showEditMenu by remember { mutableStateOf(false) }
+    var focusedKey by remember { mutableStateOf<String?>(null) }
+
+    val leftmostKey = when {
+        showMenuButton -> "tb_menu"
+        canGoBack -> "tb_back"
+        canGoForward -> "tb_forward"
+        else -> "tb_edit"
+    }
+
+    val btnSize = if (isTv) 44.dp else 34.dp
+    val navBtnSize = if (isTv) 44.dp else 32.dp
+    val btnShape = RoundedCornerShape(10.dp)
 
     Row(
-        modifier = Modifier.fillMaxWidth().background(finderColors.chromeSurface).padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(finderColors.chromeSurface)
+            .onPreviewKeyEvent { keyEvent ->
+                if (isTv && keyEvent.type == KeyEventType.KeyDown && tvFocusController != null) {
+                    when (keyEvent.nativeKeyEvent.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_DOWN -> tvFocusController.requestAreaFocus(TvFocusArea.CONTENT)
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            if (focusedKey == leftmostKey) {
+                                tvFocusController.requestAreaFocus(TvFocusArea.SIDEBAR)
+                            } else {
+                                false
+                            }
+                        }
+                        else -> false
+                    }
+                } else {
+                    false
+                }
+            }
+            .padding(horizontal = if (isTv) 16.dp else 10.dp, vertical = if (isTv) 10.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (isTv) 8.dp else 4.dp)
     ) {
         if (showMenuButton) {
-            IconButton(onClick = onToggleSidebar, modifier = Modifier.size(34.dp)) { Icon(Icons.Outlined.Menu, "Sidebar", modifier = Modifier.size(20.dp)) }
-        } else MacTrafficLights(onExpand = onToggleDualPane, modifier = Modifier.padding(end = 6.dp))
+            IconButton(
+                onClick = onToggleSidebar,
+                modifier = Modifier
+                    .size(btnSize)
+                    .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_menu")
+                    .onFocusChanged { if (it.isFocused) focusedKey = "tb_menu" }
+            ) { Icon(Icons.Outlined.Menu, "Sidebar", modifier = Modifier.size(20.dp.tvScaled(isTv))) }
+        } else if (!isTv) {
+            MacTrafficLights(onExpand = onToggleDualPane, modifier = Modifier.padding(end = 6.dp))
+        }
 
-        IconButton(onClick = onBack, enabled = canGoBack, modifier = Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", modifier = Modifier.size(18.dp)) }
-        IconButton(onClick = onForward, enabled = canGoForward, modifier = Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.ArrowForward, "Forward", modifier = Modifier.size(18.dp)) }
-        Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 6.dp))
+        IconButton(
+            onClick = onBack,
+            enabled = canGoBack,
+            modifier = Modifier
+                .size(navBtnSize)
+                .then(if (canGoBack) Modifier.tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_back") else Modifier)
+                .onFocusChanged { if (it.isFocused) focusedKey = "tb_back" }
+        ) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back", modifier = Modifier.size(18.dp.tvScaled(isTv))) }
+
+        IconButton(
+            onClick = onForward,
+            enabled = canGoForward,
+            modifier = Modifier
+                .size(navBtnSize)
+                .then(if (canGoForward) Modifier.tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_forward") else Modifier)
+                .onFocusChanged { if (it.isFocused) focusedKey = "tb_forward" }
+        ) { Icon(Icons.AutoMirrored.Outlined.ArrowForward, "Forward", modifier = Modifier.size(18.dp.tvScaled(isTv))) }
+
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f).padding(horizontal = 6.dp)
+        )
 
         if (!showMenuButton) {
             Box {
-                TextButton(onClick = { showEditMenu = true }) {
+                TextButton(
+                    onClick = { showEditMenu = true },
+                    modifier = Modifier
+                        .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_edit")
+                        .onFocusChanged { if (it.isFocused) focusedKey = "tb_edit" }
+                ) {
                     Text("Edit", fontWeight = FontWeight.Medium)
                 }
                 DropdownMenu(expanded = showEditMenu, onDismissRequest = { showEditMenu = false }) {
@@ -98,38 +179,84 @@ fun FinderTopBar(
                         leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Undo, null) },
                         trailingIcon = { Text("Ctrl+Z", style = MaterialTheme.typography.labelSmall, color = finderColors.secondaryText) },
                         enabled = undoState.canUndo,
-                        onClick = { showEditMenu = false; onUndo() }
+                        onClick = { showEditMenu = false; onUndo() },
+                        modifier = Modifier.tvDialogInitialFocus().tvFocusRing(RoundedCornerShape(6.dp))
                     )
                     DropdownMenuItem(
                         text = { Text(if (undoState.redoLabel != null) "Redo ${undoState.redoLabel}" else "Redo") },
                         leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Redo, null) },
                         trailingIcon = { Text("Ctrl+Shift+Z", style = MaterialTheme.typography.labelSmall, color = finderColors.secondaryText) },
                         enabled = undoState.canRedo,
-                        onClick = { showEditMenu = false; onRedo() }
+                        onClick = { showEditMenu = false; onRedo() },
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
                     )
                     if (hasClipboard) {
                         HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
                         DropdownMenuItem(
                             text = { Text("Paste") },
                             leadingIcon = { Icon(Icons.Outlined.ContentPaste, null) },
-                            onClick = { showEditMenu = false; onPaste() }
+                            onClick = { showEditMenu = false; onPaste() },
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
                         )
                     }
                 }
             }
         }
 
-        SegmentedViewControl(viewMode, onViewModeChange)
-        Spacer(Modifier.width(4.dp))
-        IconButton(onClick = onToggleDualPane, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Outlined.Splitscreen, "Toggle Dual Pane", tint = if (dualPaneEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(19.dp))
+        SegmentedViewControl(
+            selected = viewMode,
+            isTv = isTv,
+            onSelect = onViewModeChange,
+            onFocusKey = { focusedKey = it }
+        )
+        Spacer(Modifier.width(if (isTv) 6.dp else 4.dp))
+        IconButton(
+            onClick = onToggleDualPane,
+            modifier = Modifier
+                .size(btnSize)
+                .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_dual")
+                .onFocusChanged { if (it.isFocused) focusedKey = "tb_dual" }
+        ) {
+            Icon(
+                Icons.Outlined.Splitscreen,
+                if (isTv) "Toggle Dual Pane (Y)" else "Toggle Dual Pane",
+                tint = if (dualPaneEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(19.dp.tvScaled(isTv))
+            )
         }
-        IconButton(onClick = onOpenSearch, modifier = Modifier.size(34.dp)) { Icon(Icons.Outlined.Search, "Search", modifier = Modifier.size(19.dp)) }
-        if (hasClipboard) IconButton(onClick = onPaste, modifier = Modifier.size(34.dp)) { Icon(Icons.Outlined.ContentPaste, "Paste", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp)) }
-        IconButton(onClick = onCreateNew, modifier = Modifier.size(34.dp)) { Icon(Icons.Outlined.Add, "New", modifier = Modifier.size(20.dp)) }
+        IconButton(
+            onClick = onOpenSearch,
+            modifier = Modifier
+                .size(btnSize)
+                .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_search")
+                .onFocusChanged { if (it.isFocused) focusedKey = "tb_search" }
+        ) { Icon(Icons.Outlined.Search, "Search", modifier = Modifier.size(19.dp.tvScaled(isTv))) }
+
+        if (hasClipboard) {
+            IconButton(
+                onClick = onPaste,
+                modifier = Modifier
+                    .size(btnSize)
+                    .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_paste")
+                    .onFocusChanged { if (it.isFocused) focusedKey = "tb_paste" }
+            ) { Icon(Icons.Outlined.ContentPaste, "Paste", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(19.dp.tvScaled(isTv))) }
+        }
+        IconButton(
+            onClick = onCreateNew,
+            modifier = Modifier
+                .size(btnSize)
+                .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_new")
+                .onFocusChanged { if (it.isFocused) focusedKey = "tb_new" }
+        ) { Icon(Icons.Outlined.Add, "New", modifier = Modifier.size(20.dp.tvScaled(isTv))) }
 
         Box {
-            IconButton(onClick = { showOverflow = true }, modifier = Modifier.size(34.dp)) { Icon(Icons.Outlined.MoreVert, "More", modifier = Modifier.size(19.dp)) }
+            IconButton(
+                onClick = { showOverflow = true },
+                modifier = Modifier
+                    .size(btnSize)
+                    .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_more")
+                    .onFocusChanged { if (it.isFocused) focusedKey = "tb_more" }
+            ) { Icon(Icons.Outlined.MoreVert, "More", modifier = Modifier.size(19.dp.tvScaled(isTv))) }
             DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
                 Text(
                     text = "Edit",
@@ -142,19 +269,34 @@ fun FinderTopBar(
                     leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Undo, null) },
                     trailingIcon = { Text("Ctrl+Z", style = MaterialTheme.typography.labelSmall, color = finderColors.secondaryText) },
                     enabled = undoState.canUndo,
-                    onClick = { showOverflow = false; onUndo() }
+                    onClick = { showOverflow = false; onUndo() },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
                 )
                 DropdownMenuItem(
                     text = { Text(if (undoState.redoLabel != null) "Redo ${undoState.redoLabel}" else "Redo") },
                     leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Redo, null) },
                     trailingIcon = { Text("Ctrl+Shift+Z", style = MaterialTheme.typography.labelSmall, color = finderColors.secondaryText) },
                     enabled = undoState.canRedo,
-                    onClick = { showOverflow = false; onRedo() }
+                    onClick = { showOverflow = false; onRedo() },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
                 )
                 HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
-                DropdownMenuItem(text = { Text(if (showHiddenFiles) "Hide Hidden Files" else "Show Hidden Files") }, leadingIcon = { Icon(if (showHiddenFiles) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, null) }, onClick = { showOverflow = false; onToggleHidden() })
-                DropdownMenuItem(text = { Text("Bookmark This Folder") }, onClick = { showOverflow = false; onBookmarkCurrent() })
-                DropdownMenuItem(text = { Text("Refresh") }, onClick = { showOverflow = false; onRefresh() })
+                DropdownMenuItem(
+                    text = { Text(if (showHiddenFiles) "Hide Hidden Files" else "Show Hidden Files") },
+                    leadingIcon = { Icon(if (showHiddenFiles) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, null) },
+                    onClick = { showOverflow = false; onToggleHidden() },
+                    modifier = Modifier.tvDialogInitialFocus().tvFocusRing(RoundedCornerShape(6.dp))
+                )
+                DropdownMenuItem(
+                    text = { Text("Bookmark This Folder") },
+                    onClick = { showOverflow = false; onBookmarkCurrent() },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
+                )
+                DropdownMenuItem(
+                    text = { Text("Refresh") },
+                    onClick = { showOverflow = false; onRefresh() },
+                    modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
+                )
                 HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
                 Text(
                     text = "Folder Size (${(folderIconScale * 100).toInt()}%)",
@@ -168,7 +310,10 @@ fun FinderTopBar(
                 ) {
                     listOf("S" to 0.75f, "M" to 1.0f, "L" to 1.35f, "XL" to 1.7f).forEach { (label, preset) ->
                         val active = kotlin.math.abs(folderIconScale - preset) < 0.1f
-                        TextButton(onClick = { onFolderIconScaleChange(preset) }) {
+                        TextButton(
+                            onClick = { onFolderIconScaleChange(preset) },
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
+                        ) {
                             Text(
                                 label,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
@@ -183,7 +328,8 @@ fun FinderTopBar(
                     val arrow = if (active) (if (sortOrder == SortOrder.ASCENDING) " ↑" else " ↓") else ""
                     DropdownMenuItem(
                         text = { Text("Sort by ${field.label}$arrow", fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal) },
-                        onClick = { showOverflow = false; onSortChange(field, if (active && sortOrder == SortOrder.ASCENDING) SortOrder.DESCENDING else SortOrder.ASCENDING) }
+                        onClick = { showOverflow = false; onSortChange(field, if (active && sortOrder == SortOrder.ASCENDING) SortOrder.DESCENDING else SortOrder.ASCENDING) },
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(6.dp))
                     )
                 }
             }
@@ -192,23 +338,53 @@ fun FinderTopBar(
 }
 
 @Composable
-private fun SegmentedViewControl(selected: ViewMode, onSelect: (ViewMode) -> Unit) {
+private fun SegmentedViewControl(
+    selected: ViewMode,
+    isTv: Boolean,
+    onSelect: (ViewMode) -> Unit,
+    onFocusKey: (String) -> Unit
+) {
     Row(
-        modifier = Modifier.height(30.dp).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.background)
-            .border(0.5.dp, LocalFinderColors.current.hairline, RoundedCornerShape(8.dp)).padding(2.dp),
+        modifier = Modifier
+            .height(if (isTv) 42.dp else 30.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.background)
+            .border(0.5.dp, LocalFinderColors.current.hairline, RoundedCornerShape(8.dp))
+            .padding(2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        SegmentButton(Icons.Outlined.GridView, "Icons", selected == ViewMode.ICONS) { onSelect(ViewMode.ICONS) }
-        SegmentButton(Icons.AutoMirrored.Outlined.ViewList, "List", selected == ViewMode.LIST) { onSelect(ViewMode.LIST) }
-        SegmentButton(Icons.Outlined.ViewColumn, "Columns", selected == ViewMode.COLUMNS) { onSelect(ViewMode.COLUMNS) }
+        SegmentButton(Icons.Outlined.GridView, "Icons", selected == ViewMode.ICONS, isTv, "tb_vm_icons", onFocusKey) { onSelect(ViewMode.ICONS) }
+        SegmentButton(Icons.AutoMirrored.Outlined.ViewList, "List", selected == ViewMode.LIST, isTv, "tb_vm_list", onFocusKey) { onSelect(ViewMode.LIST) }
+        SegmentButton(Icons.Outlined.ViewColumn, "Columns", selected == ViewMode.COLUMNS, isTv, "tb_vm_cols", onFocusKey) { onSelect(ViewMode.COLUMNS) }
     }
 }
 
 @Composable
-private fun SegmentButton(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+private fun SegmentButton(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    isTv: Boolean,
+    focusKey: String,
+    onFocusKey: (String) -> Unit,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(6.dp)
     Box(
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(if (selected) MaterialTheme.colorScheme.surface else Color.Transparent)
-            .clickable(onClick = onClick).padding(horizontal = 7.dp, vertical = 4.dp),
+        modifier = Modifier
+            .clip(shape)
+            .background(if (selected) MaterialTheme.colorScheme.surface else Color.Transparent)
+            .tvFocusRing(shape = shape, area = TvFocusArea.TOOLBAR, focusKey = focusKey)
+            .onFocusChanged { if (it.isFocused) onFocusKey(focusKey) }
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (isTv) 10.dp else 7.dp, vertical = if (isTv) 6.dp else 4.dp),
         contentAlignment = Alignment.Center
-    ) { Icon(icon, label, tint = if (selected) MaterialTheme.colorScheme.primary else LocalFinderColors.current.secondaryText, modifier = Modifier.size(16.dp)) }
+    ) {
+        Icon(
+            icon,
+            label,
+            tint = if (selected) MaterialTheme.colorScheme.primary else LocalFinderColors.current.secondaryText,
+            modifier = Modifier.size(16.dp.tvScaled(isTv))
+        )
+    }
 }

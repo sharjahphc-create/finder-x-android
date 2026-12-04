@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -39,7 +40,12 @@ import androidx.compose.ui.unit.dp
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.ui.components.MacTrafficLights
 import com.finderx.app.ui.theme.FinderMono
+import com.finderx.app.ui.theme.FinderTvMono
 import com.finderx.app.ui.theme.LocalFinderColors
+import com.finderx.app.ui.tv.LocalIsTv
+import com.finderx.app.ui.tv.TvDimensions
+import com.finderx.app.ui.tv.tvDialogInitialFocus
+import com.finderx.app.ui.tv.tvFocusRing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -51,6 +57,8 @@ fun MarkdownPreviewScreen(
     onEditSource: () -> Unit
 ) {
     val finderColors = LocalFinderColors.current
+    val isTv = LocalIsTv.current
+    val monoStyle = if (isTv) FinderTvMono else FinderMono
     var markdown by remember(file.path) { mutableStateOf("") }
 
     LaunchedEffect(file.path) {
@@ -59,7 +67,15 @@ fun MarkdownPreviewScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .then(
+                if (isTv) Modifier.padding(horizontal = TvDimensions.overscanHorizontal, vertical = TvDimensions.overscanVertical)
+                else Modifier
+            )
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -68,12 +84,23 @@ fun MarkdownPreviewScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            MacTrafficLights(onClose = onClose)
+            if (isTv) {
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.tvDialogInitialFocus().tvFocusRing(shape = RoundedCornerShape(8.dp))
+                ) {
+                    Icon(Icons.Outlined.Close, "Close")
+                }
+            } else {
+                MacTrafficLights(onClose = onClose)
+            }
             Column(modifier = Modifier.weight(1f)) {
                 Text(file.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text("Markdown Preview", style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText)
             }
-            IconButton(onClick = onEditSource) { Icon(Icons.Outlined.Edit, "Edit Markdown") }
+            IconButton(modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp)), onClick = onEditSource) {
+                Icon(Icons.Outlined.Edit, "Edit Markdown")
+            }
         }
         HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
 
@@ -97,7 +124,7 @@ fun MarkdownPreviewScreen(
                             color = finderColors.chromeSurface,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(codeBuffer.toString().trimEnd(), style = FinderMono, modifier = Modifier.padding(12.dp))
+                            Text(codeBuffer.toString().trimEnd(), style = monoStyle, modifier = Modifier.padding(12.dp))
                         }
                         codeBuffer.clear()
                         inCodeBlock = false

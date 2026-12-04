@@ -44,6 +44,10 @@ import com.finderx.app.data.model.AppSettings
 import com.finderx.app.data.model.ThemeMode
 import com.finderx.app.data.model.ViewMode
 import com.finderx.app.ui.theme.LocalFinderColors
+import com.finderx.app.ui.tv.LocalIsTv
+import com.finderx.app.ui.tv.TvFocusArea
+import com.finderx.app.ui.tv.tvFocusRing
+import com.finderx.app.ui.tv.tvScaled
 import kotlinx.coroutines.launch
 
 @Composable
@@ -61,10 +65,14 @@ fun SettingsScreen(
     onRequestInstallAppsPermission: () -> Unit,
     onRequestAllFilesAccess: () -> Unit,
     onMountSaf: () -> Unit,
+    allowTvPairing: Boolean = false,
+    onToggleAllowTvPairing: (Boolean) -> Unit = {},
     onMessage: (String) -> Unit
 ) {
     val finderColors = LocalFinderColors.current
+    val isTv = LocalIsTv.current
     val scope = rememberCoroutineScope()
+    val controlShape = RoundedCornerShape(8.dp)
 
     Column(
         modifier = Modifier
@@ -84,20 +92,22 @@ fun SettingsScreen(
                         FilterChip(
                             selected = settings.themeMode == mode,
                             onClick = { onUpdateSettings { it.copy(themeMode = mode) } },
-                            label = { Text(mode.label) }
+                            label = { Text(mode.label) },
+                            modifier = Modifier.tvFocusRing(controlShape, area = TvFocusArea.CONTENT, focusKey = "set_theme_${mode.name}")
                         )
                     }
                 }
                 Text("Accent Color", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(if (isTv) 14.dp else 10.dp)) {
                     AccentPreset.entries.forEach { preset ->
                         val selected = settings.accentColorHex == preset.hex
                         Box(
                             modifier = Modifier
-                                .size(30.dp)
+                                .size(if (isTv) 42.dp else 30.dp)
                                 .clip(CircleShape)
                                 .background(Color(preset.hex))
                                 .border(if (selected) 2.5.dp else 0.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                .tvFocusRing(CircleShape, area = TvFocusArea.CONTENT, focusKey = "set_accent_${preset.name}")
                                 .clickable { onUpdateSettings { it.copy(accentColorHex = preset.hex) } }
                         )
                     }
@@ -115,7 +125,8 @@ fun SettingsScreen(
                         FilterChip(
                             selected = settings.defaultViewMode == vm,
                             onClick = { onUpdateSettings { it.copy(defaultViewMode = vm) } },
-                            label = { Text(vm.label) }
+                            label = { Text(vm.label) },
+                            modifier = Modifier.tvFocusRing(controlShape, area = TvFocusArea.CONTENT, focusKey = "set_vm_${vm.name}")
                         )
                     }
                 }
@@ -133,28 +144,36 @@ fun SettingsScreen(
                         imageVector = Icons.Outlined.Folder,
                         contentDescription = "Folder size preview",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size((32f * settings.folderIconScale).toInt().coerceIn(22, 56).dp)
+                        modifier = Modifier.size((32f * settings.folderIconScale).toInt().coerceIn(22, 56).dp.tvScaled(isTv))
                     )
                 }
-                Slider(
-                    value = settings.folderIconScale,
-                    onValueChange = { v -> onUpdateSettings { it.copy(folderIconScale = v.coerceIn(0.65f, 1.85f)) } },
-                    valueRange = 0.65f..1.85f
-                )
+                if (!isTv) {
+                    Slider(
+                        value = settings.folderIconScale,
+                        onValueChange = { v -> onUpdateSettings { it.copy(folderIconScale = v.coerceIn(0.65f, 1.85f)) } },
+                        valueRange = 0.65f..1.85f
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Small" to 0.75f, "Normal" to 1.0f, "Large" to 1.35f, "XL" to 1.7f).forEach { (label, preset) ->
                         FilterChip(
                             selected = kotlin.math.abs(settings.folderIconScale - preset) < 0.08f,
                             onClick = { onUpdateSettings { it.copy(folderIconScale = preset) } },
-                            label = { Text(label) }
+                            label = { Text(label) },
+                            modifier = Modifier.tvFocusRing(controlShape, area = TvFocusArea.CONTENT, focusKey = "set_scale_$label")
                         )
                     }
                 }
                 HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
-                SettingsToggle("Start in Dual-Pane Mode", settings.dualPaneDefault) { v -> onUpdateSettings { it.copy(dualPaneDefault = v) } }
+                if (!isTv) {
+                    SettingsToggle("Start in Dual-Pane Mode", settings.dualPaneDefault) { v -> onUpdateSettings { it.copy(dualPaneDefault = v) } }
+                }
                 SettingsToggle("Show Hidden Files (dotfiles)", settings.showHiddenFiles) { v -> onUpdateSettings { it.copy(showHiddenFiles = v) } }
                 SettingsToggle("Confirm Before Delete", settings.confirmBeforeDelete) { v -> onUpdateSettings { it.copy(confirmBeforeDelete = v) } }
                 SettingsToggle("Use Recycle Bin", settings.useRecycleBin) { v -> onUpdateSettings { it.copy(useRecycleBin = v) } }
+                if (isTv) {
+                    SettingsToggle("Allow pairing (TV Wi-Fi Share)", allowTvPairing) { onToggleAllowTvPairing(it) }
+                }
             }
         }
 
@@ -163,7 +182,6 @@ fun SettingsScreen(
             Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Storage, Shizuku & Root", style = MaterialTheme.typography.titleMedium)
 
-                // Shizuku subsection for /Android/data & /Android/obb
                 SettingsToggle("Read /Android/data & /Android/obb via Shizuku", settings.shizukuEnabled) { enable ->
                     onToggleShizuku(enable)
                 }
@@ -178,16 +196,16 @@ fun SettingsScreen(
                     color = finderColors.secondaryText
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onAuthorizeShizuku) {
+                    Button(onClick = onAuthorizeShizuku, modifier = Modifier.tvFocusRing(controlShape)) {
                         Text(if (shizukuStatus.hasPermission) "Connect Shizuku" else "Authorize Shizuku")
                     }
-                    OutlinedButton(onClick = onRefreshShizukuStatus) {
+                    OutlinedButton(onClick = onRefreshShizukuStatus, modifier = Modifier.tvFocusRing(controlShape)) {
                         Text("Refresh Status")
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onOpenAndroidData) { Text("Open /Android/data") }
-                    OutlinedButton(onClick = onOpenAndroidObb) { Text("Open /Android/obb") }
+                    OutlinedButton(onClick = onOpenAndroidData, modifier = Modifier.tvFocusRing(controlShape)) { Text("Open /Android/data") }
+                    OutlinedButton(onClick = onOpenAndroidObb, modifier = Modifier.tvFocusRing(controlShape)) { Text("Open /Android/obb") }
                 }
 
                 HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
@@ -208,8 +226,8 @@ fun SettingsScreen(
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onRequestAllFilesAccess) { Text("All Files Access") }
-                    OutlinedButton(onClick = onMountSaf) { Text("Mount SD / USB") }
+                    OutlinedButton(onClick = onRequestAllFilesAccess, modifier = Modifier.tvFocusRing(controlShape)) { Text("All Files Access") }
+                    OutlinedButton(onClick = onMountSaf, modifier = Modifier.tvFocusRing(controlShape)) { Text("Mount SD / USB") }
                 }
 
                 HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
@@ -228,9 +246,9 @@ fun SettingsScreen(
                         )
                     }
                     if (canInstallApps) {
-                        OutlinedButton(onClick = onRequestInstallAppsPermission) { Text("Manage") }
+                        OutlinedButton(onClick = onRequestInstallAppsPermission, modifier = Modifier.tvFocusRing(controlShape)) { Text("Manage") }
                     } else {
-                        Button(onClick = onRequestInstallAppsPermission) { Text("Allow") }
+                        Button(onClick = onRequestInstallAppsPermission, modifier = Modifier.tvFocusRing(controlShape)) { Text("Allow") }
                     }
                 }
             }
@@ -249,7 +267,8 @@ fun SettingsScreen(
                                 val locales = if (tag == "system") LocaleListCompat.getEmptyLocaleList() else LocaleListCompat.forLanguageTags(tag)
                                 AppCompatDelegate.setApplicationLocales(locales)
                             },
-                            label = { Text(label) }
+                            label = { Text(label) },
+                            modifier = Modifier.tvFocusRing(controlShape)
                         )
                     }
                 }
@@ -267,8 +286,14 @@ fun SettingsScreen(
 
 @Composable
 private fun SettingsToggle(label: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    val rowShape = RoundedCornerShape(8.dp)
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(rowShape)
+            .tvFocusRing(shape = rowShape, area = TvFocusArea.CONTENT, focusKey = "set_toggle_$label")
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {

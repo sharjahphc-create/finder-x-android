@@ -34,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,6 +46,10 @@ import com.finderx.app.data.model.formatFileSize
 import com.finderx.app.data.tools.FileToolsEngine
 import com.finderx.app.ui.icons.FinderItemIcon
 import com.finderx.app.ui.theme.LocalFinderColors
+import com.finderx.app.ui.tv.LocalIsTv
+import com.finderx.app.ui.tv.TvFocusArea
+import com.finderx.app.ui.tv.tvFocusRing
+import com.finderx.app.ui.tv.tvScaled
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -56,6 +61,7 @@ fun ToolsHubScreen(
     onMessage: (String) -> Unit
 ) {
     val finderColors = LocalFinderColors.current
+    val isTv = LocalIsTv.current
     val scope = rememberCoroutineScope()
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Duplicates, 1 = Large Files, 2 = Junk Cleaner
     var isScanning by remember { mutableStateOf(false) }
@@ -70,9 +76,24 @@ fun ToolsHubScreen(
         Spacer(Modifier.height(12.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = selectedTab == 0, onClick = { selectedTab = 0 }, label = { Text("Duplicates") })
-            FilterChip(selected = selectedTab == 1, onClick = { selectedTab = 1 }, label = { Text("Large Files") })
-            FilterChip(selected = selectedTab == 2, onClick = { selectedTab = 2 }, label = { Text("Junk Cleaner") })
+            FilterChip(
+                selected = selectedTab == 0,
+                onClick = { selectedTab = 0 },
+                label = { Text("Duplicates") },
+                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "tools_tab_dup")
+            )
+            FilterChip(
+                selected = selectedTab == 1,
+                onClick = { selectedTab = 1 },
+                label = { Text("Large Files") },
+                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "tools_tab_large")
+            )
+            FilterChip(
+                selected = selectedTab == 2,
+                onClick = { selectedTab = 2 },
+                label = { Text("Junk Cleaner") },
+                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "tools_tab_junk")
+            )
         }
 
         Spacer(Modifier.height(12.dp))
@@ -80,6 +101,7 @@ fun ToolsHubScreen(
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(
                 enabled = !isScanning,
+                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(20.dp), area = TvFocusArea.CONTENT, focusKey = "tools_scan"),
                 onClick = {
                     scope.launch {
                         isScanning = true
@@ -98,6 +120,7 @@ fun ToolsHubScreen(
             if (selectedTab == 2 && junkItems.isNotEmpty() && !isScanning) {
                 Button(
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFFF3B30)),
+                    modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(20.dp), area = TvFocusArea.CONTENT, focusKey = "tools_clean_all"),
                     onClick = {
                         scope.launch {
                             val (count, freed) = toolsEngine.cleanJunkItems(junkItems)
@@ -130,19 +153,29 @@ fun ToolsHubScreen(
                                     )
                                     group.files.forEach { file ->
                                         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                            Column(modifier = Modifier.weight(1f).clickable { onOpenFile(file) }) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable { onOpenFile(file) }
+                                                    .tvFocusRing(shape = RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "dup_open_${file.path}")
+                                                    .padding(4.dp)
+                                            ) {
                                                 Text(file.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 Text(file.path, style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
-                                            IconButton(onClick = {
-                                                if (File(file.path).delete()) {
-                                                    duplicates = duplicates.mapNotNull { g ->
-                                                        val left = g.files.filterNot { it.path == file.path }
-                                                        if (left.size >= 2) g.copy(files = left) else null
+                                            IconButton(
+                                                modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "dup_del_${file.path}"),
+                                                onClick = {
+                                                    if (File(file.path).delete()) {
+                                                        duplicates = duplicates.mapNotNull { g ->
+                                                            val left = g.files.filterNot { it.path == file.path }
+                                                            if (left.size >= 2) g.copy(files = left) else null
+                                                        }
+                                                        onMessage("Deleted duplicate ${file.name}")
                                                     }
-                                                    onMessage("Deleted duplicate ${file.name}")
                                                 }
-                                            }) { Icon(Icons.Outlined.DeleteOutline, "Delete copy", tint = Color(0xFFFF3B30)) }
+                                            ) { Icon(Icons.Outlined.DeleteOutline, "Delete copy", tint = Color(0xFFFF3B30)) }
                                         }
                                     }
                                 }
@@ -156,22 +189,36 @@ fun ToolsHubScreen(
                         items(largeFiles, key = { it.path }) { file ->
                             Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().clickable { onOpenFile(file) }.padding(12.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    FinderItemIcon(item = file, size = 34.dp)
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(file.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(file.path, style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                    Text(formatFileSize(file.size), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-                                    IconButton(onClick = {
-                                        if (File(file.path).delete()) {
-                                            largeFiles = largeFiles.filterNot { it.path == file.path }
-                                            onMessage("Deleted ${file.name}")
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { onOpenFile(file) }
+                                            .tvFocusRing(shape = RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "large_open_${file.path}")
+                                            .padding(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        FinderItemIcon(item = file, size = 34.dp.tvScaled(isTv))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(file.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(file.path, style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
-                                    }) { Icon(Icons.Outlined.DeleteOutline, "Delete", tint = Color(0xFFFF3B30)) }
+                                        Text(formatFileSize(file.size), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
+                                    }
+                                    IconButton(
+                                        modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "large_del_${file.path}"),
+                                        onClick = {
+                                            if (File(file.path).delete()) {
+                                                largeFiles = largeFiles.filterNot { it.path == file.path }
+                                                onMessage("Deleted ${file.name}")
+                                            }
+                                        }
+                                    ) { Icon(Icons.Outlined.DeleteOutline, "Delete", tint = Color(0xFFFF3B30)) }
                                 }
                             }
                         }

@@ -29,3 +29,23 @@ data class ServerRuntimeState(
     val isRunning: Boolean = false, val addressUrl: String = "", val webDavUrl: String = "",
     val activeConnections: Int = 0, val logs: List<ServerLogEntry> = emptyList(), val errorMessage: String? = null
 )
+
+enum class ApkInstallStatus(val label: String) {
+    WAITING_CONFIRMATION("Waiting on TV"),
+    INSTALLING("Installing"),
+    INSTALLED("Installed"),
+    FAILED("Failed"),
+    USER_CANCELLED("User cancelled")
+}
+
+data class PairedDevice(
+    val id: String,
+    val displayName: String,
+    val lastIp: String,
+    val lastPort: Int,
+    val isTv: Boolean,
+    val sharedSecretBase64: String,
+    val pairedAtMs: Long = System.currentTimeMillis(),
+    val lastSeenMs: Long = System.currentTimeMillis(),
+    val trustForApkInstalls: Boolean = false
+)

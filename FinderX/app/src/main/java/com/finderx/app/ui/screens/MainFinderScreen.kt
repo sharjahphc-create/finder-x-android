@@ -1,6 +1,7 @@
 package com.finderx.app.ui.screens
 
 import android.content.res.Configuration
+import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,15 +35,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -52,6 +56,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +81,7 @@ import com.finderx.app.ui.components.FinderTopBar
 import com.finderx.app.ui.components.IncomingFileDialog
 import com.finderx.app.ui.components.PropertiesDialog
 import com.finderx.app.ui.components.QuickLookDialog
+import com.finderx.app.ui.components.ReceivedApkInstallDialog
 import com.finderx.app.ui.components.RenameDialog
 import com.finderx.app.ui.components.SearchFilterDialog
 import com.finderx.app.ui.icons.FinderItemIcon
@@ -80,7 +89,15 @@ import com.finderx.app.ui.state.AppSection
 import com.finderx.app.ui.state.MainViewModel
 import com.finderx.app.ui.state.PaneId
 import com.finderx.app.ui.state.PaneState
+import com.finderx.app.ui.state.PendingApkInstallRequest
 import com.finderx.app.ui.theme.LocalFinderColors
+import com.finderx.app.ui.tv.LocalIsTv
+import com.finderx.app.ui.tv.LocalTvFocusController
+import com.finderx.app.ui.tv.TvDimensions
+import com.finderx.app.ui.tv.TvFocusArea
+import com.finderx.app.ui.tv.TvFocusController
+import com.finderx.app.ui.tv.tvFocusRing
+import com.finderx.app.ui.tv.tvScaled
 import com.finderx.app.ui.viewers.ViewerRouterScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -95,13 +112,15 @@ fun MainFinderScreen(
     onCreateShortcut: (FileItem) -> Unit,
     onRequestAllFilesAccess: () -> Unit,
     canInstallApps: Boolean,
-    onInstallApk: (FileItem) -> Unit,
+    onInstallApk: (PendingApkInstallRequest) -> Unit,
     onRequestInstallAppsPermission: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val finderColors = LocalFinderColors.current
     val config = LocalConfiguration.current
+    val isTv = LocalIsTv.current
+    val tvFocusController = remember { TvFocusController() }
 
     val settings by viewModel.settings.collectAsState()
     val bookmarks by viewModel.bookmarks.collectAsState()
@@ -125,7 +144,13 @@ fun MainFinderScreen(
     val undoState by viewModel.undoState.collectAsState()
     val shizukuStatus by viewModel.shizukuStatus.collectAsState()
     val pendingApkInstall by viewModel.pendingApkInstall.collectAsState()
+    val receivedApkQueue by viewModel.receivedApkQueue.collectAsState()
+    val pairedDevices by viewModel.pairedDevices.collectAsState()
+    val wifiShareState by viewModel.wifiShareState.collectAsState()
     val incomingFileRequest by viewModel.incomingFileRequest.collectAsState()
+    val wifiSharePreferReceive by viewModel.wifiSharePreferReceive.collectAsState()
+    val ftpState by viewModel.container.ftpServerEngine.state.collectAsState()
+    val webFsState by viewModel.container.webFsServerEngine.state.collectAsState()
     val apkInstallEvent by ApkInstallResultReceiver.installEvent.collectAsState()
 
     val activePane: PaneState = if (activePaneId == PaneId.LEFT) leftPane else rightPane
@@ -138,6 +163,11 @@ fun MainFinderScreen(
     var deleteTarget by remember { mutableStateOf<Pair<PaneId, List<FileItem>>?>(null) }
     var compressTarget by remember { mutableStateOf<Pair<PaneId, List<FileItem>>?>(null) }
     var batchRenameTarget by remember { mutableStateOf<Pair<PaneId, List<FileItem>>?>(null) }
+
+    val hasAnyModal = showCreateDialog || showSearchDialog || renameTarget != null ||
+        deleteTarget != null || compressTarget != null || batchRenameTarget != null ||
+        quickLookItem != null || properties != null || pendingArchivePassword != null ||
+        conflictRequest != null || incomingFileRequest != null || receivedApkQueue.isNotEmpty()
 
     LaunchedEffect(snackbarNotice?.id) {
         val notice = snackbarNotice ?: return@LaunchedEffect
@@ -187,318 +217,437 @@ fun MainFinderScreen(
         return
     }
 
-    BackHandler(enabled = currentSection != AppSection.FILES || activePane.activeTab.backStack.isNotEmpty() || activePane.selectedPaths.isNotEmpty()) {
-        when {
-            activePane.selectedPaths.isNotEmpty() -> viewModel.clearSelection(activePaneId)
-            currentSection != AppSection.FILES -> viewModel.selectSection(AppSection.FILES)
-            else -> viewModel.goBack(activePaneId)
+    if (isTv) {
+        val handleTvBack = !hasAnyModal && (
+            activePane.selectedPaths.isNotEmpty() ||
+                (currentSection == AppSection.FILES && activePane.activeTab.backStack.isNotEmpty()) ||
+                tvFocusController.currentArea != TvFocusArea.SIDEBAR ||
+                currentSection != AppSection.TV_HOME
+            )
+        BackHandler(enabled = handleTvBack) {
+            when {
+                activePane.selectedPaths.isNotEmpty() -> viewModel.clearSelection(activePaneId)
+                currentSection == AppSection.FILES && activePane.activeTab.backStack.isNotEmpty() -> viewModel.goBack(activePaneId)
+                tvFocusController.currentArea != TvFocusArea.SIDEBAR -> {
+                    val moved = tvFocusController.requestAreaFocus(TvFocusArea.SIDEBAR)
+                    if (!moved && currentSection != AppSection.TV_HOME) {
+                        viewModel.selectSection(AppSection.TV_HOME)
+                    }
+                }
+                currentSection != AppSection.TV_HOME -> viewModel.selectSection(AppSection.TV_HOME)
+            }
+        }
+    } else {
+        BackHandler(enabled = currentSection != AppSection.FILES || activePane.activeTab.backStack.isNotEmpty() || activePane.selectedPaths.isNotEmpty()) {
+            when {
+                activePane.selectedPaths.isNotEmpty() -> viewModel.clearSelection(activePaneId)
+                currentSection != AppSection.FILES -> viewModel.selectSection(AppSection.FILES)
+                else -> viewModel.goBack(activePaneId)
+            }
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isWideScreen = maxWidth >= 780.dp
-        val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
-
-        val sidebarContent: @Composable () -> Unit = {
-            FinderSidebar(
-                currentSection = currentSection,
-                activePath = activePane.activeTab.path,
-                activeTag = tagFilter.tagColor,
-                bookmarks = bookmarks,
-                volumes = volumes,
-                savedServers = savedServers,
-                onSelectSection = {
-                    viewModel.selectSection(it)
-                    if (!isWideScreen) scope.launch { drawerState.close() }
-                },
-                onNavigatePath = {
-                    viewModel.navigateActivePane(it)
-                    if (!isWideScreen) scope.launch { drawerState.close() }
-                },
-                onSelectServer = {
-                    viewModel.openRemoteServerInPane(it)
-                    if (!isWideScreen) scope.launch { drawerState.close() }
-                },
-                onSelectTag = {
-                    viewModel.openTagFilter(it)
-                    if (!isWideScreen) scope.launch { drawerState.close() }
-                },
-                onMountSaf = {
-                    onOpenSafPicker()
-                    if (!isWideScreen) scope.launch { drawerState.close() }
-                },
-                modifier = Modifier.width(248.dp)
-            )
-        }
-
-        val mainContent: @Composable () -> Unit = {
-            Scaffold(
-                snackbarHost = { SnackbarHost(snackbarHostState) },
-                containerColor = MaterialTheme.colorScheme.background
-            ) { innerPadding ->
-                Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-                    FinderTopBar(
-                        title = if (currentSection == AppSection.FILES) activePane.activeTab.title else currentSection.label,
-                        showMenuButton = !isWideScreen,
-                        canGoBack = currentSection == AppSection.FILES && activePane.activeTab.backStack.isNotEmpty(),
-                        canGoForward = currentSection == AppSection.FILES && activePane.activeTab.forwardStack.isNotEmpty(),
-                        viewMode = activePane.viewMode,
-                        dualPaneEnabled = dualPaneEnabled,
-                        showHiddenFiles = settings.showHiddenFiles,
-                        hasClipboard = clipboard != null,
-                        sortField = activePane.sortField,
-                        sortOrder = activePane.sortOrder,
-                        folderIconScale = settings.folderIconScale,
-                        undoState = undoState,
-                        onUndo = { viewModel.undoLastOperation() },
-                        onRedo = { viewModel.redoLastOperation() },
-                        onToggleSidebar = { scope.launch { drawerState.open() } },
-                        onBack = { viewModel.goBack(activePaneId) },
-                        onForward = { viewModel.goForward(activePaneId) },
-                        onViewModeChange = { viewModel.setViewMode(activePaneId, it) },
-                        onToggleDualPane = { viewModel.toggleDualPane() },
-                        onOpenSearch = { showSearchDialog = true },
-                        onCreateNew = { showCreateDialog = true },
-                        onPaste = { viewModel.pasteIntoPane(activePaneId) },
-                        onToggleHidden = { viewModel.toggleHiddenFiles() },
-                        onSortChange = { field, order -> viewModel.setSort(activePaneId, field, order) },
-                        onFolderIconScaleChange = { viewModel.setFolderIconScale(it) },
-                        onBookmarkCurrent = { viewModel.toggleBookmark(activePane.activeTab.path, activePane.activeTab.title) },
-                        onRefresh = { viewModel.refreshAllPanes() }
-                    )
-                    HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
-
-                    // Background file operation progress bar
-                    operationProgress?.takeIf { !it.isCompleted && !it.isCancelled }?.let { prog ->
-                        Surface(
-                            color = finderColors.chromeSurface,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(
-                                        "${prog.type.label}: ${prog.currentFileName} (${prog.processedItems}/${prog.totalItems})",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(onClick = { FileOperationService.togglePause(context) }, modifier = Modifier.size(28.dp)) {
-                                        Icon(if (prog.isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause, "Pause/Resume", modifier = Modifier.size(18.dp))
-                                    }
-                                    IconButton(onClick = { FileOperationService.cancel(context) }, modifier = Modifier.size(28.dp)) {
-                                        Icon(Icons.Outlined.Close, "Cancel", modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                                LinearProgressIndicator(progress = { prog.fraction }, modifier = Modifier.fillMaxWidth().height(4.dp))
-                            }
-                        }
-                        HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
-                    }
-
-                    // Active Section Router
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        when (currentSection) {
-                            AppSection.FILES -> {
-                                val renderPane: @Composable (PaneState, Modifier) -> Unit = { pane, mod ->
-                                    FilePaneView(
-                                        pane = pane,
-                                        isActive = activePaneId == pane.paneId,
-                                        dualPaneEnabled = dualPaneEnabled,
-                                        showHiddenFiles = settings.showHiddenFiles,
-                                        folderIconScale = settings.folderIconScale,
-                                        onActivate = { viewModel.setActivePane(pane.paneId) },
-                                        onSelectTab = { viewModel.selectTab(pane.paneId, it) },
-                                        onAddTab = { viewModel.addTab(pane.paneId) },
-                                        onCloseTab = { viewModel.closeTab(pane.paneId, it) },
-                                        onNavigatePath = { viewModel.navigatePane(pane.paneId, it) },
-                                        onClearSearch = { viewModel.clearSearch(pane.paneId) },
-                                        onItemClick = { viewModel.onItemClicked(pane.paneId, it) },
-                                        onToggleSelect = { viewModel.toggleSelection(pane.paneId, it) },
-                                        onSelectAll = { viewModel.selectAll(pane.paneId) },
-                                        onClearSelection = { viewModel.clearSelection(pane.paneId) },
-                                        onQuickLook = { viewModel.showQuickLook(it) },
-                                        onProperties = { viewModel.showProperties(it) },
-                                        onCopySelected = { viewModel.copyToClipboard(pane.selectedItems, false); viewModel.clearSelection(pane.paneId) },
-                                        onCutSelected = { viewModel.copyToClipboard(pane.selectedItems, true); viewModel.clearSelection(pane.paneId) },
-                                        onDeleteSelected = {
-                                            val sel = pane.selectedItems
-                                            if (sel.isNotEmpty()) {
-                                                if (settings.confirmBeforeDelete) deleteTarget = pane.paneId to sel
-                                                else viewModel.deleteItems(pane.paneId, sel, false)
-                                            }
-                                        },
-                                        onRenameSingle = { renameTarget = pane.paneId to it },
-                                        onBatchRename = { batchRenameTarget = pane.paneId to it },
-                                        onCompressSelected = { compressTarget = pane.paneId to it },
-                                        onExtractArchive = { item, toSub -> viewModel.extractArchive(pane.paneId, item.path, toSub) },
-                                        onShareItems = onShareFiles,
-                                        onWifiShareItems = { viewModel.startWifiShareWithItems(it) },
-                                        onInstallApk = { viewModel.requestApkInstall(it) },
-                                        onOpenWith = onOpenWith,
-                                        onOpenAs = { item, vType -> viewModel.openViewer(item, vType) },
-                                        onCreateShortcut = onCreateShortcut,
-                                        onSetTag = { item, tag -> viewModel.setTag(item.path, tag) },
-                                        onCopyToOtherPane = { viewModel.copyOrMoveSelectedToOtherPane(pane.paneId, false) },
-                                        onMoveToOtherPane = { viewModel.copyOrMoveSelectedToOtherPane(pane.paneId, true) },
-                                        onDropPathsHere = { paths, move -> viewModel.transferPathsToPath(paths, pane.activeTab.path, move) },
-                                        onListDirectorySync = { path ->
-                                            viewModel.container.fileSystemRepository.listDirectory(
-                                                path, settings.showHiddenFiles, pane.sortField, pane.sortOrder,
-                                                viewModel.fileTags.value, settings.rootExplorerEnabled, settings.shizukuEnabled
-                                            ).getOrDefault(emptyList())
-                                        },
-                                        modifier = mod
-                                    )
-                                }
-
-                                if (dualPaneEnabled) {
-                                    if (isWideScreen || isLandscape) {
-                                        Row(
-                                            modifier = Modifier.fillMaxSize().padding(8.dp),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            renderPane(leftPane, Modifier.weight(1f).fillMaxHeight())
-                                            renderPane(rightPane, Modifier.weight(1f).fillMaxHeight())
+    CompositionLocalProvider(LocalTvFocusController provides tvFocusController) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .then(
+                    if (isTv) {
+                        Modifier
+                            .padding(
+                                horizontal = TvDimensions.overscanHorizontal,
+                                vertical = TvDimensions.overscanVertical
+                            )
+                            .onKeyEvent { keyEvent ->
+                                if (keyEvent.type == KeyEventType.KeyDown && !hasAnyModal) {
+                                    val code = keyEvent.nativeKeyEvent.keyCode
+                                    val isYToggle = code == KeyEvent.KEYCODE_BUTTON_Y ||
+                                        (code == KeyEvent.KEYCODE_Y && !keyEvent.nativeKeyEvent.isCtrlPressed)
+                                    if (isYToggle) {
+                                        viewModel.toggleDualPane()
+                                        if (currentSection == AppSection.TV_HOME) {
+                                            viewModel.selectSection(AppSection.FILES)
                                         }
+                                        true
                                     } else {
-                                        Column(
-                                            modifier = Modifier.fillMaxSize().padding(8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            renderPane(leftPane, Modifier.weight(1f).fillMaxWidth())
-                                            renderPane(rightPane, Modifier.weight(1f).fillMaxWidth())
-                                        }
+                                        false
                                     }
                                 } else {
-                                    Box(modifier = Modifier.fillMaxSize().padding(8.dp)) {
-                                        renderPane(leftPane, Modifier.fillMaxSize())
-                                    }
+                                    false
                                 }
                             }
-                            AppSection.RECENTS -> SimpleFileCollectionScreen(
-                                title = "Recent Files",
-                                subtitle = "Recently modified and opened documents",
-                                items = recentItems,
-                                onOpenItem = { viewModel.openFileFromPath(it.path) },
-                                onQuickLook = { viewModel.showQuickLook(it) }
-                            )
-                            AppSection.TAG_FILTER -> SimpleFileCollectionScreen(
-                                title = "${tagFilter.tagColor?.label ?: "Tagged"} Files",
-                                subtitle = "Files tagged with this Finder color",
-                                items = tagFilter.items,
-                                onOpenItem = {
-                                    if (it.isDirectory) viewModel.navigateActivePane(it.path)
-                                    else viewModel.openFileFromPath(it.path)
-                                },
-                                onQuickLook = { viewModel.showQuickLook(it) }
-                            )
-                            AppSection.STORAGE_ANALYZER -> StorageAnalyzerScreen(
-                                analyzer = viewModel.container.storageAnalyzer,
-                                rootPath = viewModel.container.fileSystemRepository.getPrimaryStoragePath(),
-                                onOpenFile = { viewModel.openFileFromPath(it.path) }
-                            )
-                            AppSection.RECYCLE_BIN -> RecycleBinScreen(
-                                recycleBinManager = viewModel.container.recycleBinManager,
-                                retentionDays = settings.recycleBinRetentionDays,
-                                onMessage = { viewModel.showMessage(it); viewModel.refreshAllPanes() }
-                            )
-                            AppSection.WIFI_SHARE -> WifiShareScreen(
-                                engine = viewModel.container.wifiShareEngine,
-                                toolsEngine = viewModel.container.fileToolsEngine,
-                                currentFolderPath = activePane.activeTab.path,
-                                onOpenFolder = { viewModel.navigateActivePane(it) },
-                                onOpenFile = { viewModel.openFileFromPath(it) },
-                                onMessage = { viewModel.showMessage(it) }
-                            )
-                            AppSection.FTP_SERVER -> FtpServerScreen(
-                                ftpEngine = viewModel.container.ftpServerEngine,
-                                toolsEngine = viewModel.container.fileToolsEngine,
-                                settings = settings,
-                                defaultRootPath = viewModel.container.fileSystemRepository.getPrimaryStoragePath(),
-                                onSaveConfig = { port, user, pass, anon, ro, root ->
-                                    viewModel.updateSettings {
-                                        it.copy(ftpPort = port, ftpUsername = user, ftpPassword = pass, ftpAnonymous = anon, ftpReadOnly = ro, ftpRootPath = root)
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            val isWideScreen = isTv || maxWidth >= 780.dp
+            val isLandscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+
+            val sidebarContent: @Composable () -> Unit = {
+                FinderSidebar(
+                    currentSection = currentSection,
+                    activePath = activePane.activeTab.path,
+                    activeTag = tagFilter.tagColor,
+                    bookmarks = bookmarks,
+                    volumes = volumes,
+                    savedServers = savedServers,
+                    onSelectSection = {
+                        viewModel.selectSection(it)
+                        if (!isWideScreen) scope.launch { drawerState.close() }
+                    },
+                    onNavigatePath = {
+                        viewModel.navigateActivePane(it)
+                        if (!isWideScreen) scope.launch { drawerState.close() }
+                    },
+                    onSelectServer = {
+                        viewModel.openRemoteServerInPane(it)
+                        if (!isWideScreen) scope.launch { drawerState.close() }
+                    },
+                    onSelectTag = {
+                        viewModel.openTagFilter(it)
+                        if (!isWideScreen) scope.launch { drawerState.close() }
+                    },
+                    onMountSaf = {
+                        onOpenSafPicker()
+                        if (!isWideScreen) scope.launch { drawerState.close() }
+                    },
+                    modifier = Modifier.width(if (isTv) TvDimensions.sidebarWidth else 248.dp)
+                )
+            }
+
+            val mainContent: @Composable () -> Unit = {
+                Scaffold(
+                    snackbarHost = {
+                        SnackbarHost(snackbarHostState) { data ->
+                            Snackbar(
+                                modifier = Modifier.padding(12.dp),
+                                action = data.visuals.actionLabel?.let { label ->
+                                    {
+                                        TextButton(
+                                            onClick = { data.performAction() },
+                                            modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp))
+                                        ) {
+                                            Text(label, fontWeight = FontWeight.SemiBold)
+                                        }
                                     }
                                 },
-                                onMessage = { viewModel.showMessage(it) }
-                            )
-                            AppSection.WEBFS_SERVER -> WebFsServerScreen(
-                                webFsEngine = viewModel.container.webFsServerEngine,
-                                toolsEngine = viewModel.container.fileToolsEngine,
-                                settings = settings,
-                                defaultRootPath = viewModel.container.fileSystemRepository.getPrimaryStoragePath(),
-                                onSaveConfig = { port, auth, user, pass, ro, root ->
-                                    viewModel.updateSettings {
-                                        it.copy(webFsPort = port, webFsRequireAuth = auth, webFsUsername = user, webFsPassword = pass, webFsReadOnly = ro, webFsRootPath = root)
+                                dismissAction = if (data.visuals.withDismissAction) {
+                                    {
+                                        IconButton(
+                                            onClick = { data.dismiss() },
+                                            modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp))
+                                        ) {
+                                            Icon(Icons.Outlined.Close, "Dismiss")
+                                        }
                                     }
-                                },
-                                onMessage = { viewModel.showMessage(it) }
-                            )
-                            AppSection.NETWORK -> NetworkClientScreen(
-                                credentialStore = viewModel.container.secureCredentialStore,
-                                remoteClient = viewModel.container.remoteFileClient,
-                                cloudStubs = viewModel.container.fileToolsEngine.getCloudProviderStubs(),
-                                onConnectServer = { viewModel.openRemoteServerInPane(it) },
-                                onMessage = { viewModel.showMessage(it) }
-                            )
-                            AppSection.TOOLS -> ToolsHubScreen(
-                                toolsEngine = viewModel.container.fileToolsEngine,
-                                rootPath = viewModel.container.fileSystemRepository.getPrimaryStoragePath(),
-                                onOpenFile = { viewModel.openFileFromPath(it.path) },
-                                onMessage = { viewModel.showMessage(it); viewModel.refreshAllPanes() }
-                            )
-                            AppSection.APK_MANAGER -> ApkManagerScreen(
-                                apkManager = viewModel.container.apkManagerEngine,
-                                canInstallApps = canInstallApps,
-                                onRequestInstallPermission = onRequestInstallAppsPermission,
-                                onInstallApkFile = { onInstallApk(it) },
-                                onMessage = { viewModel.showMessage(it) }
-                            )
-                            AppSection.SECURE_VAULT -> SecureVaultScreen(
-                                vaultEngine = viewModel.container.secureVaultEngine,
-                                defaultExportDir = File(viewModel.container.fileSystemRepository.getPrimaryStoragePath(), "Download/FinderX_Vault_Export"),
-                                onPreviewFile = { viewModel.openFileFromPath(it.absolutePath) },
-                                onMessage = { viewModel.showMessage(it) }
-                            )
-                            AppSection.SETTINGS -> SettingsScreen(
-                                settings = settings,
-                                shizukuStatus = shizukuStatus,
-                                rootShellHelper = viewModel.container.rootShellHelper,
-                                onUpdateSettings = { viewModel.updateSettings(it) },
-                                onToggleShizuku = { viewModel.setShizukuEnabled(it) },
-                                onAuthorizeShizuku = { viewModel.authorizeShizuku() },
-                                onRefreshShizukuStatus = { viewModel.refreshShizukuStatus() },
-                                onOpenAndroidData = { viewModel.openAndroidDataFolder(obb = false) },
-                                onOpenAndroidObb = { viewModel.openAndroidDataFolder(obb = true) },
-                                canInstallApps = canInstallApps,
-                                onRequestInstallAppsPermission = onRequestInstallAppsPermission,
-                                onRequestAllFilesAccess = onRequestAllFilesAccess,
-                                onMountSaf = onOpenSafPicker,
-                                onMessage = { viewModel.showMessage(it) }
-                            )
+                                } else null
+                            ) {
+                                Text(data.visuals.message)
+                            }
+                        }
+                    },
+                    containerColor = MaterialTheme.colorScheme.background
+                ) { innerPadding ->
+                    Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                        FinderTopBar(
+                            title = if (currentSection == AppSection.FILES) activePane.activeTab.title else currentSection.label,
+                            showMenuButton = !isWideScreen,
+                            canGoBack = currentSection == AppSection.FILES && activePane.activeTab.backStack.isNotEmpty(),
+                            canGoForward = currentSection == AppSection.FILES && activePane.activeTab.forwardStack.isNotEmpty(),
+                            viewMode = activePane.viewMode,
+                            dualPaneEnabled = dualPaneEnabled,
+                            showHiddenFiles = settings.showHiddenFiles,
+                            hasClipboard = clipboard != null,
+                            sortField = activePane.sortField,
+                            sortOrder = activePane.sortOrder,
+                            folderIconScale = settings.folderIconScale,
+                            undoState = undoState,
+                            onUndo = { viewModel.undoLastOperation() },
+                            onRedo = { viewModel.redoLastOperation() },
+                            onToggleSidebar = { scope.launch { drawerState.open() } },
+                            onBack = { viewModel.goBack(activePaneId) },
+                            onForward = { viewModel.goForward(activePaneId) },
+                            onViewModeChange = { viewModel.setViewMode(activePaneId, it) },
+                            onToggleDualPane = { viewModel.toggleDualPane() },
+                            onOpenSearch = { showSearchDialog = true },
+                            onCreateNew = { showCreateDialog = true },
+                            onPaste = { viewModel.pasteIntoPane(activePaneId) },
+                            onToggleHidden = { viewModel.toggleHiddenFiles() },
+                            onSortChange = { field, order -> viewModel.setSort(activePaneId, field, order) },
+                            onFolderIconScaleChange = { viewModel.setFolderIconScale(it) },
+                            onBookmarkCurrent = { viewModel.toggleBookmark(activePane.activeTab.path, activePane.activeTab.title) },
+                            onRefresh = { viewModel.refreshAllPanes() }
+                        )
+                        HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
+
+                        // Background file operation progress bar
+                        operationProgress?.takeIf { !it.isCompleted && !it.isCancelled }?.let { prog ->
+                            Surface(
+                                color = finderColors.chromeSurface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        Text(
+                                            "${prog.type.label}: ${prog.currentFileName} (${prog.processedItems}/${prog.totalItems})",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { FileOperationService.togglePause(context) },
+                                            modifier = Modifier.size(if (isTv) 40.dp else 28.dp).tvFocusRing(RoundedCornerShape(8.dp))
+                                        ) {
+                                            Icon(
+                                                if (prog.isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                                                "Pause/Resume",
+                                                modifier = Modifier.size(18.dp.tvScaled(isTv))
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { FileOperationService.cancel(context) },
+                                            modifier = Modifier.size(if (isTv) 40.dp else 28.dp).tvFocusRing(RoundedCornerShape(8.dp))
+                                        ) {
+                                            Icon(Icons.Outlined.Close, "Cancel", modifier = Modifier.size(18.dp.tvScaled(isTv)))
+                                        }
+                                    }
+                                    LinearProgressIndicator(progress = { prog.fraction }, modifier = Modifier.fillMaxWidth().height(4.dp))
+                                }
+                            }
+                            HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
+                        }
+
+                        // Active Section Router
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            when (currentSection) {
+                                AppSection.TV_HOME -> TvHomeScreen(
+                                    volumes = volumes,
+                                    savedServersCount = savedServers.size,
+                                    pairedPhonesCount = pairedDevices.size,
+                                    ftpRunning = ftpState.isRunning,
+                                    webFsRunning = webFsState.isRunning,
+                                    dualPaneEnabled = dualPaneEnabled,
+                                    onOpenStorage = { viewModel.openPrimaryStorage() },
+                                    onOpenDownloads = { viewModel.openDownloadsFolder() },
+                                    onOpenReceiveApps = { viewModel.openWifiShareReceive() },
+                                    onOpenFtpServer = { viewModel.selectSection(AppSection.FTP_SERVER) },
+                                    onOpenWebFsServer = { viewModel.selectSection(AppSection.WEBFS_SERVER) },
+                                    onOpenNetwork = { viewModel.selectSection(AppSection.NETWORK) },
+                                    onOpenRecent = { viewModel.selectSection(AppSection.RECENTS) }
+                                )
+                                AppSection.FILES -> {
+                                    val renderPane: @Composable (PaneState, Modifier) -> Unit = { pane, mod ->
+                                        FilePaneView(
+                                            pane = pane,
+                                            isActive = activePaneId == pane.paneId,
+                                            dualPaneEnabled = dualPaneEnabled,
+                                            showHiddenFiles = settings.showHiddenFiles,
+                                            folderIconScale = settings.folderIconScale,
+                                            onActivate = { viewModel.setActivePane(pane.paneId) },
+                                            onSelectTab = { viewModel.selectTab(pane.paneId, it) },
+                                            onAddTab = { viewModel.addTab(pane.paneId) },
+                                            onCloseTab = { viewModel.closeTab(pane.paneId, it) },
+                                            onNavigatePath = { viewModel.navigatePane(pane.paneId, it) },
+                                            onClearSearch = { viewModel.clearSearch(pane.paneId) },
+                                            onItemClick = { viewModel.onItemClicked(pane.paneId, it) },
+                                            onToggleSelect = { viewModel.toggleSelection(pane.paneId, it) },
+                                            onSelectAll = { viewModel.selectAll(pane.paneId) },
+                                            onClearSelection = { viewModel.clearSelection(pane.paneId) },
+                                            onQuickLook = { viewModel.showQuickLook(it) },
+                                            onProperties = { viewModel.showProperties(it) },
+                                            onCopySelected = { viewModel.copyToClipboard(pane.selectedItems, false); viewModel.clearSelection(pane.paneId) },
+                                            onCutSelected = { viewModel.copyToClipboard(pane.selectedItems, true); viewModel.clearSelection(pane.paneId) },
+                                            onDeleteSelected = {
+                                                val sel = pane.selectedItems
+                                                if (sel.isNotEmpty()) {
+                                                    if (settings.confirmBeforeDelete) deleteTarget = pane.paneId to sel
+                                                    else viewModel.deleteItems(pane.paneId, sel, false)
+                                                }
+                                            },
+                                            onRenameSingle = { renameTarget = pane.paneId to it },
+                                            onBatchRename = { batchRenameTarget = pane.paneId to it },
+                                            onCompressSelected = { compressTarget = pane.paneId to it },
+                                            onExtractArchive = { item, toSub -> viewModel.extractArchive(pane.paneId, item.path, toSub) },
+                                            onShareItems = onShareFiles,
+                                            onWifiShareItems = { viewModel.startWifiShareWithItems(it) },
+                                            onInstallApk = { viewModel.requestApkInstall(it) },
+                                            onOpenWith = onOpenWith,
+                                            onOpenAs = { item, vType -> viewModel.openViewer(item, vType) },
+                                            onCreateShortcut = onCreateShortcut,
+                                            onSetTag = { item, tag -> viewModel.setTag(item.path, tag) },
+                                            onCopyToOtherPane = { viewModel.copyOrMoveSelectedToOtherPane(pane.paneId, false) },
+                                            onMoveToOtherPane = { viewModel.copyOrMoveSelectedToOtherPane(pane.paneId, true) },
+                                            onDropPathsHere = { paths, move -> viewModel.transferPathsToPath(paths, pane.activeTab.path, move) },
+                                            onListDirectorySync = { path ->
+                                                viewModel.container.fileSystemRepository.listDirectory(
+                                                    path, settings.showHiddenFiles, pane.sortField, pane.sortOrder,
+                                                    viewModel.fileTags.value, settings.rootExplorerEnabled, settings.shizukuEnabled
+                                                ).getOrDefault(emptyList())
+                                            },
+                                            modifier = mod
+                                        )
+                                    }
+
+                                    if (dualPaneEnabled) {
+                                        if (isWideScreen || isLandscape) {
+                                            Row(
+                                                modifier = Modifier.fillMaxSize().padding(8.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                renderPane(leftPane, Modifier.weight(1f).fillMaxHeight())
+                                                renderPane(rightPane, Modifier.weight(1f).fillMaxHeight())
+                                            }
+                                        } else {
+                                            Column(
+                                                modifier = Modifier.fillMaxSize().padding(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                renderPane(leftPane, Modifier.weight(1f).fillMaxWidth())
+                                                renderPane(rightPane, Modifier.weight(1f).fillMaxWidth())
+                                            }
+                                        }
+                                    } else {
+                                        Box(modifier = Modifier.fillMaxSize().padding(8.dp)) {
+                                            renderPane(leftPane, Modifier.fillMaxSize())
+                                        }
+                                    }
+                                }
+                                AppSection.RECENTS -> SimpleFileCollectionScreen(
+                                    title = "Recent Files",
+                                    subtitle = "Recently modified and opened documents",
+                                    items = recentItems,
+                                    onOpenItem = { viewModel.openFileFromPath(it.path) },
+                                    onQuickLook = { viewModel.showQuickLook(it) }
+                                )
+                                AppSection.TAG_FILTER -> SimpleFileCollectionScreen(
+                                    title = "${tagFilter.tagColor?.label ?: "Tagged"} Files",
+                                    subtitle = "Files tagged with this Finder color",
+                                    items = tagFilter.items,
+                                    onOpenItem = {
+                                        if (it.isDirectory) viewModel.navigateActivePane(it.path)
+                                        else viewModel.openFileFromPath(it.path)
+                                    },
+                                    onQuickLook = { viewModel.showQuickLook(it) }
+                                )
+                                AppSection.STORAGE_ANALYZER -> StorageAnalyzerScreen(
+                                    analyzer = viewModel.container.storageAnalyzer,
+                                    rootPath = viewModel.container.fileSystemRepository.getPrimaryStoragePath(),
+                                    onOpenFile = { viewModel.openFileFromPath(it.path) }
+                                )
+                                AppSection.RECYCLE_BIN -> RecycleBinScreen(
+                                    recycleBinManager = viewModel.container.recycleBinManager,
+                                    retentionDays = settings.recycleBinRetentionDays,
+                                    onMessage = { viewModel.showMessage(it); viewModel.refreshAllPanes() }
+                                )
+                                AppSection.WIFI_SHARE -> WifiShareScreen(
+                                    engine = viewModel.container.wifiShareEngine,
+                                    toolsEngine = viewModel.container.fileToolsEngine,
+                                    currentFolderPath = activePane.activeTab.path,
+                                    preferReceiveTab = wifiSharePreferReceive,
+                                    onConsumePreferReceive = { viewModel.consumeWifiSharePreferReceive() },
+                                    onOpenFolder = { viewModel.navigateActivePane(it) },
+                                    onOpenFile = { viewModel.openFileFromPath(it) },
+                                    onMessage = { viewModel.showMessage(it) }
+                                )
+                                AppSection.FTP_SERVER -> FtpServerScreen(
+                                    ftpEngine = viewModel.container.ftpServerEngine,
+                                    toolsEngine = viewModel.container.fileToolsEngine,
+                                    settings = settings,
+                                    defaultRootPath = viewModel.container.fileSystemRepository.getPrimaryStoragePath(),
+                                    onSaveConfig = { port, user, pass, anon, ro, root ->
+                                        viewModel.updateSettings {
+                                            it.copy(ftpPort = port, ftpUsername = user, ftpPassword = pass, ftpAnonymous = anon, ftpReadOnly = ro, ftpRootPath = root)
+                                        }
+                                    },
+                                    onMessage = { viewModel.showMessage(it) }
+                                )
+                                AppSection.WEBFS_SERVER -> WebFsServerScreen(
+                                    webFsEngine = viewModel.container.webFsServerEngine,
+                                    toolsEngine = viewModel.container.fileToolsEngine,
+                                    settings = settings,
+                                    defaultRootPath = viewModel.container.fileSystemRepository.getPrimaryStoragePath(),
+                                    onSaveConfig = { port, auth, user, pass, ro, root ->
+                                        viewModel.updateSettings {
+                                            it.copy(webFsPort = port, webFsRequireAuth = auth, webFsUsername = user, webFsPassword = pass, webFsReadOnly = ro, webFsRootPath = root)
+                                        }
+                                    },
+                                    onMessage = { viewModel.showMessage(it) }
+                                )
+                                AppSection.NETWORK -> NetworkClientScreen(
+                                    credentialStore = viewModel.container.secureCredentialStore,
+                                    remoteClient = viewModel.container.remoteFileClient,
+                                    cloudStubs = viewModel.container.fileToolsEngine.getCloudProviderStubs(),
+                                    onConnectServer = { viewModel.openRemoteServerInPane(it) },
+                                    onMessage = { viewModel.showMessage(it) }
+                                )
+                                AppSection.TOOLS -> ToolsHubScreen(
+                                    toolsEngine = viewModel.container.fileToolsEngine,
+                                    rootPath = viewModel.container.fileSystemRepository.getPrimaryStoragePath(),
+                                    onOpenFile = { viewModel.openFileFromPath(it.path) },
+                                    onMessage = { viewModel.showMessage(it); viewModel.refreshAllPanes() }
+                                )
+                                AppSection.APK_MANAGER -> ApkManagerScreen(
+                                    apkManager = viewModel.container.apkManagerEngine,
+                                    canInstallApps = canInstallApps,
+                                    pairedTvs = pairedDevices,
+                                    onlinePairedDeviceIds = wifiShareState.onlinePairedDeviceIds,
+                                    onRequestInstallPermission = onRequestInstallAppsPermission,
+                                    onInstallApkFile = { onInstallApk(PendingApkInstallRequest(it)) },
+                                    onSendToTv = { installedApps, localApks, targetTv ->
+                                        viewModel.sendAppsToTv(installedApps, localApks, targetTv)
+                                    },
+                                    onMessage = { viewModel.showMessage(it) }
+                                )
+                                AppSection.SECURE_VAULT -> SecureVaultScreen(
+                                    vaultEngine = viewModel.container.secureVaultEngine,
+                                    defaultExportDir = File(viewModel.container.fileSystemRepository.getPrimaryStoragePath(), "Download/FinderX_Vault_Export"),
+                                    onPreviewFile = { viewModel.openFileFromPath(it.absolutePath) },
+                                    onMessage = { viewModel.showMessage(it) }
+                                )
+                                AppSection.SETTINGS -> SettingsScreen(
+                                    settings = settings,
+                                    shizukuStatus = shizukuStatus,
+                                    rootShellHelper = viewModel.container.rootShellHelper,
+                                    onUpdateSettings = { viewModel.updateSettings(it) },
+                                    onToggleShizuku = { viewModel.setShizukuEnabled(it) },
+                                    onAuthorizeShizuku = { viewModel.authorizeShizuku() },
+                                    onRefreshShizukuStatus = { viewModel.refreshShizukuStatus() },
+                                    onOpenAndroidData = { viewModel.openAndroidDataFolder(obb = false) },
+                                    onOpenAndroidObb = { viewModel.openAndroidDataFolder(obb = true) },
+                                    canInstallApps = canInstallApps,
+                                    onRequestInstallAppsPermission = onRequestInstallAppsPermission,
+                                    onRequestAllFilesAccess = onRequestAllFilesAccess,
+                                    onMountSaf = onOpenSafPicker,
+                                    allowTvPairing = wifiShareState.allowPairing,
+                                    onToggleAllowTvPairing = { viewModel.container.wifiShareEngine.setAllowPairing(it) },
+                                    onMessage = { viewModel.showMessage(it) }
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
 
-        if (isWideScreen) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                sidebarContent()
-                VerticalDivider(thickness = 0.5.dp, color = finderColors.hairline)
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) { mainContent() }
-            }
-        } else {
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                drawerContent = {
-                    ModalDrawerSheet(drawerContainerColor = finderColors.sidebarSurface) {
-                        sidebarContent()
-                    }
+            if (isWideScreen) {
+                Row(modifier = Modifier.fillMaxSize()) {
+                    sidebarContent()
+                    VerticalDivider(thickness = 0.5.dp, color = finderColors.hairline)
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) { mainContent() }
                 }
-            ) {
-                mainContent()
+            } else {
+                ModalNavigationDrawer(
+                    drawerState = drawerState,
+                    drawerContent = {
+                        ModalDrawerSheet(drawerContainerColor = finderColors.sidebarSurface) {
+                            sidebarContent()
+                        }
+                    }
+                ) {
+                    mainContent()
+                }
             }
         }
     }
@@ -590,6 +739,15 @@ fun MainFinderScreen(
             onWifiShare = { viewModel.wifiShareIncomingFiles(it) }
         )
     }
+
+    receivedApkQueue.firstOrNull()?.let { evt ->
+        ReceivedApkInstallDialog(
+            event = evt,
+            remainingInQueue = receivedApkQueue.size,
+            onInstall = { viewModel.acceptReceivedApkInstall(it) },
+            onCancel = { viewModel.declineReceivedApkInstall(it) }
+        )
+    }
 }
 
 @Composable
@@ -601,6 +759,8 @@ private fun SimpleFileCollectionScreen(
     onQuickLook: (FileItem) -> Unit
 ) {
     val finderColors = LocalFinderColors.current
+    val isTv = LocalIsTv.current
+    val rowShape = RoundedCornerShape(10.dp)
     Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
         Text(title, style = MaterialTheme.typography.headlineMedium)
         Text(subtitle, style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText)
@@ -616,12 +776,14 @@ private fun SimpleFileCollectionScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(rowShape)
+                                .tvFocusRing(shape = rowShape, area = TvFocusArea.CONTENT, focusKey = "coll_${item.path}")
                                 .clickable { onOpenItem(item) }
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                .padding(horizontal = if (isTv) 16.dp else 14.dp, vertical = if (isTv) 12.dp else 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            FinderItemIcon(item = item, size = 34.dp)
+                            FinderItemIcon(item = item, size = 34.dp.tvScaled(isTv))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(item.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(item.path, style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
