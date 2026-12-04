@@ -15,7 +15,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -58,7 +60,8 @@ fun ToolsHubScreen(
     toolsEngine: FileToolsEngine,
     rootPath: String,
     onOpenFile: (FileItem) -> Unit,
-    onMessage: (String) -> Unit
+    onMessage: (String) -> Unit,
+    onOpenDownloadsByType: () -> Unit = {}
 ) {
     val finderColors = LocalFinderColors.current
     val isTv = LocalIsTv.current
@@ -73,6 +76,52 @@ fun ToolsHubScreen(
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
         Text("Power Tools", style = MaterialTheme.typography.headlineMedium)
         Text("Duplicate Finder, Large Files Scanner & Junk Cleaner", style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText)
+        Spacer(Modifier.height(12.dp))
+
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .tvFocusRing(
+                    shape = RoundedCornerShape(12.dp),
+                    area = TvFocusArea.CONTENT,
+                    focusKey = "tools_tile_downloads_by_type",
+                    scaleOnFocus = 1.01f
+                )
+                .clickable(onClick = onOpenDownloadsByType)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Download,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Downloads by type",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "Browse files in your Download folder grouped into a read-only category tree",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = finderColors.secondaryText
+                    )
+                }
+                Icon(
+                    imageVector = Icons.Outlined.ChevronRight,
+                    contentDescription = null,
+                    tint = finderColors.secondaryText
+                )
+            }
+        }
+
         Spacer(Modifier.height(12.dp))
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

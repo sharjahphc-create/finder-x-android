@@ -16,7 +16,8 @@ import java.util.UUID
 enum class PaneId { LEFT, RIGHT }
 
 enum class AppSection(val label: String) {
-    TV_HOME("Home"), FILES("Files"), RECENTS("Recents"), TAG_FILTER("Tagged"), STORAGE_ANALYZER("Storage Analyzer"),
+    TV_HOME("Home"), FILES("Files"), RECENTS("Recents"), DOWNLOADS_BY_TYPE("Downloads by type"),
+    TAG_FILTER("Tagged"), STORAGE_ANALYZER("Storage Analyzer"),
     RECYCLE_BIN("Recycle Bin"), WIFI_SHARE("Wi-Fi Share"), FTP_SERVER("FTP Server"), WEBFS_SERVER("WebFS Server"),
     NETWORK("Network"), TOOLS("Tools"), APK_MANAGER("APK Manager"), SECURE_VAULT("Secure Vault"), SETTINGS("Settings")
 }

@@ -600,6 +600,12 @@ fun MainFinderScreen(
                                     onOpenItem = { viewModel.openFileFromPath(it.path) },
                                     onQuickLook = { viewModel.showQuickLook(it) }
                                 )
+                                AppSection.DOWNLOADS_BY_TYPE -> DownloadsByTypeScreen(
+                                    onBack = {
+                                        viewModel.selectSection(if (isTv) AppSection.TV_HOME else AppSection.FILES)
+                                    },
+                                    onOpenFile = { viewModel.openFileFromPath(it.path) }
+                                )
                                 AppSection.TAG_FILTER -> SimpleFileCollectionScreen(
                                     title = "${tagFilter.tagColor?.label ?: "Tagged"} Files",
                                     subtitle = "Files tagged with this Finder color",
@@ -685,7 +691,8 @@ fun MainFinderScreen(
                                     toolsEngine = viewModel.container.fileToolsEngine,
                                     rootPath = viewModel.container.fileSystemRepository.getPrimaryStoragePath(),
                                     onOpenFile = { viewModel.openFileFromPath(it.path) },
-                                    onMessage = { viewModel.showMessage(it); viewModel.refreshAllPanes() }
+                                    onMessage = { viewModel.showMessage(it); viewModel.refreshAllPanes() },
+                                    onOpenDownloadsByType = { viewModel.selectSection(AppSection.DOWNLOADS_BY_TYPE) }
                                 )
                                 AppSection.APK_MANAGER -> ApkManagerScreen(
                                     apkManager = viewModel.container.apkManagerEngine,

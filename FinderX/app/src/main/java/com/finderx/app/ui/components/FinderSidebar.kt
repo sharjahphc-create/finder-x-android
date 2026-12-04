@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
@@ -120,6 +121,13 @@ fun FinderSidebar(
             selected = currentSection == AppSection.RECENTS,
             onClick = { onSelectSection(AppSection.RECENTS) },
             focusKey = "sb_recents"
+        )
+        SidebarItem(
+            label = "Downloads by type",
+            icon = Icons.Outlined.Download,
+            selected = currentSection == AppSection.DOWNLOADS_BY_TYPE,
+            onClick = { onSelectSection(AppSection.DOWNLOADS_BY_TYPE) },
+            focusKey = "sb_downloads_by_type"
         )
         bookmarks.forEach { bm ->
             SidebarItem(

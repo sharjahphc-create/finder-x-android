@@ -19,6 +19,41 @@ enum class TagColor(val label: String, val colorHex: Long) {
 enum class ConflictResolution { REPLACE, SKIP, KEEP_BOTH }
 enum class FileOperationType(val label: String) { COPY("Copying"), MOVE("Moving"), DELETE("Deleting"), EXTRACT("Extracting"), COMPRESS("Compressing") }
 
+enum class DownloadGroup(val label: String, val parent: DownloadGroup?) {
+    DOCUMENTS("Documents", null),
+    PDF("PDF", DOCUMENTS),
+    WORD("Word", DOCUMENTS),
+    EXCEL("Excel", DOCUMENTS),
+    POWERPOINT("PowerPoint", DOCUMENTS),
+    EBOOKS("eBooks", DOCUMENTS),
+    TEXT("Text", DOCUMENTS),
+    IMAGES("Images", null),
+    VIDEOS("Videos", null),
+    AUDIO("Audio", null),
+    ARCHIVES("Archives", null),
+    APKS("APKs", null),
+    OTHER("Other", null)
+}
+
+fun classifyDownloadGroup(extension: String, sizeBytes: Long = 0L): DownloadGroup {
+    val ext = extension.trim().trimStart('.').lowercase(Locale.ROOT)
+    return when (ext) {
+        "pdf" -> DownloadGroup.PDF
+        "doc", "docx", "odt", "rtf" -> DownloadGroup.WORD
+        "xls", "xlsx", "csv" -> DownloadGroup.EXCEL
+        "ppt", "pptx" -> DownloadGroup.POWERPOINT
+        "epub" -> DownloadGroup.EBOOKS
+        "txt", "md" -> DownloadGroup.TEXT
+        "ts" -> if (sizeBytes > 5L * 1024L * 1024L) DownloadGroup.VIDEOS else DownloadGroup.OTHER
+        in FileItem.IMAGE_EXTENSIONS -> DownloadGroup.IMAGES
+        in FileItem.VIDEO_EXTENSIONS -> DownloadGroup.VIDEOS
+        in FileItem.AUDIO_EXTENSIONS -> DownloadGroup.AUDIO
+        in FileItem.ARCHIVE_EXTENSIONS -> DownloadGroup.ARCHIVES
+        "apk", "apks", "xapk", "apkm" -> DownloadGroup.APKS
+        else -> DownloadGroup.OTHER
+    }
+}
+
 data class FileItem(
     val path: String,
     val name: String,
@@ -46,7 +81,7 @@ data class FileItem(
     companion object {
         val ARCHIVE_EXTENSIONS = setOf("zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "jar")
         val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "heif", "svg", "ico")
-        val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "avi", "mov", "webm", "3gp", "flv", "m4v", "ts")
+        val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "avi", "mov", "webm", "3gp", "flv", "m4v")
         val AUDIO_EXTENSIONS = setOf("mp3", "wav", "flac", "aac", "ogg", "m4a", "opus", "wma")
         val CODE_EXTENSIONS = setOf(
             "txt", "json", "xml", "css", "js", "ts", "tsx", "jsx", "kt", "kts", "java",
