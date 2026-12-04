@@ -212,12 +212,14 @@ class ArchiveManager {
         val zip = if (!password.isNullOrEmpty()) ZipFile(file, password.toCharArray()) else ZipFile(file)
         if (zip.isEncrypted && password.isNullOrEmpty()) throw SecurityException("This ZIP archive is password-protected. Please enter a password.")
         val headers = zip.fileHeaders.filter { selected == null || matchesSelection(it.fileName, selected) }
+        val total = headers.size.coerceAtLeast(1)
         headers.forEachIndexed { idx, h ->
             if (isCancelled()) return
-            onProgress(ArchiveProgress(h.fileName, idx + 1, headers.size))
+            onProgress(ArchiveProgress(h.fileName, idx, total))
             val out = safeChildFile(dest, h.fileName)
             if (h.isDirectory) out.mkdirs()
             else { out.parentFile?.mkdirs(); zip.getInputStream(h).use { inp -> FileOutputStream(out).use { inp.copyTo(it, 64 * 1024) } } }
+            onProgress(ArchiveProgress(h.fileName, idx + 1, total))
         }
     }
 
@@ -225,12 +227,14 @@ class ArchiveManager {
         val archive = if (!password.isNullOrEmpty()) Archive(file, null, password) else Archive(file)
         archive.use { rar ->
             val headers = rar.fileHeaders.filter { selected == null || matchesSelection(it.fileName.replace('\\', '/'), selected) }
+            val total = headers.size.coerceAtLeast(1)
             headers.forEachIndexed { idx, h ->
                 if (isCancelled()) return
                 val norm = h.fileName.replace('\\', '/')
-                onProgress(ArchiveProgress(norm, idx + 1, headers.size))
+                onProgress(ArchiveProgress(norm, idx, total))
                 val out = safeChildFile(dest, norm)
                 if (h.isDirectory) out.mkdirs() else { out.parentFile?.mkdirs(); FileOutputStream(out).use { rar.extractFile(h, it) } }
+                onProgress(ArchiveProgress(norm, idx + 1, total))
             }
         }
     }
@@ -239,17 +243,19 @@ class ArchiveManager {
         val builder = SevenZFile.builder().setFile(file)
         if (!password.isNullOrEmpty()) builder.setPassword(password.toCharArray())
         builder.get().use { sz ->
-            val total = sz.entries.count(); var idx = 0; val buf = ByteArray(64 * 1024); var entry = sz.nextEntry
+            val total = sz.entries.count().coerceAtLeast(1); var idx = 0; val buf = ByteArray(64 * 1024); var entry = sz.nextEntry
             while (entry != null) {
                 if (isCancelled()) return
-                idx++; val norm = entry.name.replace('\\', '/')
+                val norm = entry.name.replace('\\', '/')
                 if (selected == null || matchesSelection(norm, selected)) {
-                    onProgress(ArchiveProgress(norm, idx, total.coerceAtLeast(idx)))
+                    onProgress(ArchiveProgress(norm, idx, total.coerceAtLeast(idx + 1)))
                     val out = safeChildFile(dest, norm)
                     if (entry.isDirectory) out.mkdirs() else {
                         out.parentFile?.mkdirs()
                         FileOutputStream(out).use { o -> while (true) { val r = sz.read(buf); if (r <= 0) break; o.write(buf, 0, r) } }
                     }
+                    idx++
+                    onProgress(ArchiveProgress(norm, idx, total.coerceAtLeast(idx)))
                 }
                 entry = sz.nextEntry
             }
@@ -262,11 +268,13 @@ class ArchiveManager {
             var count = 0; var entry = tar.nextEntry
             while (entry != null) {
                 if (isCancelled()) return
-                count++; val norm = entry.name.replace('\\', '/')
+                val norm = entry.name.replace('\\', '/')
                 if (selected == null || matchesSelection(norm, selected)) {
-                    onProgress(ArchiveProgress(norm, count, count))
+                    onProgress(ArchiveProgress(norm, count, (count + 1).coerceAtLeast(1)))
                     val out = safeChildFile(dest, norm)
                     if (entry.isDirectory) out.mkdirs() else { out.parentFile?.mkdirs(); FileOutputStream(out).use { tar.copyTo(it, 64 * 1024) } }
+                    count++
+                    onProgress(ArchiveProgress(norm, count, count))
                 }
                 entry = tar.nextEntry
             }
@@ -275,22 +283,25 @@ class ArchiveManager {
 
     private fun extractSingleStream(file: File, dest: File, format: ArchiveFormat, onProgress: (ArchiveProgress) -> Unit) {
         val outName = file.name.substringBeforeLast('.').ifBlank { "${file.name}.extracted" }
-        onProgress(ArchiveProgress(outName, 1, 1))
+        onProgress(ArchiveProgress(outName, 0, 1))
         val outFile = safeChildFile(dest, outName)
         BufferedInputStream(FileInputStream(file)).use { raw ->
             val dec = when (format) { ArchiveFormat.GZ -> GzipCompressorInputStream(raw); ArchiveFormat.BZ2 -> BZip2CompressorInputStream(raw); ArchiveFormat.XZ -> XZCompressorInputStream(raw); else -> raw }
             dec.use { inp -> FileOutputStream(outFile).use { inp.copyTo(it, 64 * 1024) } }
         }
+        onProgress(ArchiveProgress(outName, 1, 1))
     }
 
     private fun createZip(sources: List<File>, outputFile: File, password: String?, onProgress: (ArchiveProgress) -> Unit, isCancelled: () -> Boolean) {
         if (outputFile.exists()) outputFile.delete()
         val zip = if (!password.isNullOrEmpty()) ZipFile(outputFile, password.toCharArray()) else ZipFile(outputFile)
         val params = buildZipParams(password)
+        val total = sources.size.coerceAtLeast(1)
         sources.forEachIndexed { idx, src ->
             if (isCancelled()) return
-            onProgress(ArchiveProgress(src.name, idx + 1, sources.size))
+            onProgress(ArchiveProgress(src.name, idx, total))
             if (src.isDirectory) zip.addFolder(src, params) else zip.addFile(src, params)
+            onProgress(ArchiveProgress(src.name, idx + 1, total))
         }
     }
 
@@ -301,39 +312,44 @@ class ArchiveManager {
 
     private fun createSevenZ(sources: List<File>, outputFile: File, onProgress: (ArchiveProgress) -> Unit, isCancelled: () -> Boolean) {
         val all = collectFilesWithRelativeNames(sources)
+        val total = all.size.coerceAtLeast(1)
         SevenZOutputFile(outputFile).use { szOut ->
             val buf = ByteArray(64 * 1024)
             all.forEachIndexed { idx, (file, rel) ->
                 if (isCancelled()) return
-                onProgress(ArchiveProgress(rel, idx + 1, all.size))
+                onProgress(ArchiveProgress(rel, idx, total))
                 szOut.putArchiveEntry(szOut.createArchiveEntry(file, rel))
                 if (file.isFile) FileInputStream(file).use { inp -> while (true) { val r = inp.read(buf); if (r <= 0) break; szOut.write(buf, 0, r) } }
                 szOut.closeArchiveEntry()
+                onProgress(ArchiveProgress(rel, idx + 1, total))
             }
         }
     }
 
     private fun createTar(sources: List<File>, outputFile: File, gzip: Boolean, onProgress: (ArchiveProgress) -> Unit, isCancelled: () -> Boolean) {
         val all = collectFilesWithRelativeNames(sources)
+        val total = all.size.coerceAtLeast(1)
         val fos = BufferedOutputStream(FileOutputStream(outputFile))
         TarArchiveOutputStream(if (gzip) GzipCompressorOutputStream(fos) else fos).use { tarOut ->
             tarOut.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)
             all.forEachIndexed { idx, (file, rel) ->
                 if (isCancelled()) return
-                onProgress(ArchiveProgress(rel, idx + 1, all.size))
+                onProgress(ArchiveProgress(rel, idx, total))
                 tarOut.putArchiveEntry(TarArchiveEntry(file, rel))
                 if (file.isFile) FileInputStream(file).use { it.copyTo(tarOut, 64 * 1024) }
                 tarOut.closeArchiveEntry()
+                onProgress(ArchiveProgress(rel, idx + 1, total))
             }
         }
     }
 
     private fun compressSingleStream(source: File, outputFile: File, format: ArchiveFormat, onProgress: (ArchiveProgress) -> Unit) {
-        onProgress(ArchiveProgress(source.name, 1, 1))
+        onProgress(ArchiveProgress(source.name, 0, 1))
         BufferedOutputStream(FileOutputStream(outputFile)).use { raw ->
             val comp = when (format) { ArchiveFormat.GZ -> GzipCompressorOutputStream(raw); ArchiveFormat.BZ2 -> BZip2CompressorOutputStream(raw); ArchiveFormat.XZ -> XZCompressorOutputStream(raw); else -> raw }
             comp.use { out -> FileInputStream(source).use { it.copyTo(out, 64 * 1024) } }
         }
+        onProgress(ArchiveProgress(source.name, 1, 1))
     }
 
     private fun collectFilesWithRelativeNames(sources: List<File>): List<Pair<File, String>> {

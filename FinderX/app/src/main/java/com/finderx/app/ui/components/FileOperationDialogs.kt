@@ -1,26 +1,40 @@
 package com.finderx.app.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -32,7 +46,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -46,12 +62,17 @@ import com.finderx.app.data.model.CaseTransform
 import com.finderx.app.data.model.ConflictRequest
 import com.finderx.app.data.model.ConflictResolution
 import com.finderx.app.data.model.FileItem
+import com.finderx.app.data.model.FileOperationProgress
+import com.finderx.app.data.model.FileOperationType
 import com.finderx.app.data.model.SearchQuery
 import com.finderx.app.data.model.formatFileSize
 import com.finderx.app.ui.state.IncomingExternalFile
 import com.finderx.app.ui.state.IncomingFileRequest
+import com.finderx.app.ui.theme.LocalFinderColors
+import com.finderx.app.ui.tv.LocalIsTv
 import com.finderx.app.ui.tv.tvDialogInitialFocus
 import com.finderx.app.ui.tv.tvFocusRing
+import com.finderx.app.ui.tv.tvScaled
 import java.io.File
 import java.util.Locale
 
@@ -811,3 +832,156 @@ fun IncomingFileDialog(
         }
     )
 }
+
+@Composable
+fun FloatingOperationProgressWheel(
+    progress: FileOperationProgress,
+    onTogglePause: (() -> Unit)? = null,
+    onCancel: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val finderColors = LocalFinderColors.current
+    val isTv = LocalIsTv.current
+    val rawFraction = progress.fraction.coerceIn(0f, 1f)
+    val animatedFraction by animateFloatAsState(
+        targetValue = rawFraction,
+        animationSpec = tween(durationMillis = 180),
+        label = "floating_op_wheel_fraction"
+    )
+    val percent = (animatedFraction * 100f).toInt().coerceIn(0, 100)
+    val wheelColor = when (progress.type) {
+        FileOperationType.DELETE -> Color(0xFFFF3B30)
+        FileOperationType.COMPRESS, FileOperationType.EXTRACT -> Color(0xFFFF9500)
+        FileOperationType.COPY, FileOperationType.MOVE -> MaterialTheme.colorScheme.primary
+    }
+    val actionTitle = when (progress.type) {
+        FileOperationType.COPY -> "Copying"
+        FileOperationType.MOVE -> "Moving"
+        FileOperationType.DELETE -> "Deleting"
+        FileOperationType.COMPRESS -> "Archiving"
+        FileOperationType.EXTRACT -> "Extracting"
+    }
+    val cardShape = RoundedCornerShape(20.dp)
+    val wheelSize = if (isTv) 68.dp else 58.dp
+    val strokeWidth = if (isTv) 6.dp else 5.dp
+    val supportsPauseCancel = progress.type == FileOperationType.COPY || progress.type == FileOperationType.MOVE
+
+    Surface(
+        shape = cardShape,
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        tonalElevation = 6.dp,
+        shadowElevation = 12.dp,
+        modifier = modifier
+            .widthIn(min = 240.dp, max = 380.dp)
+            .shadow(12.dp, cardShape)
+            .clip(cardShape)
+            .border(0.5.dp, finderColors.hairline, cardShape)
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (isTv) 18.dp else 14.dp,
+                vertical = if (isTv) 14.dp else 12.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (isTv) 14.dp else 12.dp)
+        ) {
+            // Floating circular wheel with percentage inside
+            Box(
+                modifier = Modifier.size(wheelSize),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(
+                    progress = { 1f },
+                    modifier = Modifier.size(wheelSize),
+                    color = wheelColor.copy(alpha = 0.16f),
+                    strokeWidth = strokeWidth,
+                    strokeCap = StrokeCap.Round
+                )
+                CircularProgressIndicator(
+                    progress = { animatedFraction },
+                    modifier = Modifier.size(wheelSize),
+                    color = wheelColor,
+                    strokeWidth = strokeWidth,
+                    strokeCap = StrokeCap.Round
+                )
+                Text(
+                    text = "$percent%",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = if (progress.isPaused) "$actionTitle • Paused" else "$actionTitle…",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = progress.currentFileName.ifBlank { "Processing…" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = finderColors.secondaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val detailText = buildString {
+                    append("${progress.processedItems}/${progress.totalItems}")
+                    if (progress.totalBytes > 0L) {
+                        append(" • ${formatFileSize(progress.processedBytes)} / ${formatFileSize(progress.totalBytes)}")
+                    }
+                }
+                Text(
+                    text = detailText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = finderColors.secondaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (supportsPauseCancel) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (onTogglePause != null) {
+                        IconButton(
+                            onClick = onTogglePause,
+                            modifier = Modifier
+                                .size(if (isTv) 40.dp else 32.dp)
+                                .tvFocusRing(RoundedCornerShape(8.dp))
+                        ) {
+                            Icon(
+                                imageVector = if (progress.isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                                contentDescription = if (progress.isPaused) "Resume" else "Pause",
+                                modifier = Modifier.size(18.dp.tvScaled(isTv))
+                            )
+                        }
+                    }
+                    if (onCancel != null) {
+                        IconButton(
+                            onClick = onCancel,
+                            modifier = Modifier
+                                .size(if (isTv) 40.dp else 32.dp)
+                                .tvFocusRing(RoundedCornerShape(8.dp))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Cancel",
+                                modifier = Modifier.size(18.dp.tvScaled(isTv))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

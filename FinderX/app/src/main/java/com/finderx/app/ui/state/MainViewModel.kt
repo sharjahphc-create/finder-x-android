@@ -26,6 +26,7 @@ import com.finderx.app.data.model.ConflictRequest
 import com.finderx.app.data.model.FileCategory
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.FileOperationProgress
+import com.finderx.app.data.model.FileOperationType
 import com.finderx.app.data.model.FileProperties
 import com.finderx.app.data.model.InstalledAppInfo
 import com.finderx.app.data.model.PairedDevice
@@ -47,10 +48,12 @@ import com.finderx.app.service.ApkInstallResultReceiver
 import com.finderx.app.service.FileOperationService
 import com.finderx.app.ui.tv.DeviceProfile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -73,7 +76,13 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     val configuredCloudProviders: List<CloudProviderType> = container.cloudManager.configuredProviders
     val pairedDevices: StateFlow<List<PairedDevice>> = container.wifiShareEngine.pairedDevices
     val wifiShareState: StateFlow<WifiShareState> = container.wifiShareEngine.state
-    val operationProgress: StateFlow<FileOperationProgress?> = FileOperationService.progress
+    private val _localOperationProgress = MutableStateFlow<FileOperationProgress?>(null)
+    val operationProgress: StateFlow<FileOperationProgress?> = combine(
+        FileOperationService.progress,
+        _localOperationProgress
+    ) { serviceProg, localProg ->
+        serviceProg ?: localProg
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
     val conflictRequest: StateFlow<ConflictRequest?> = FileOperationService.conflictRequest
     val shizukuStatus: StateFlow<ShizukuStatus> = container.shizukuFileHelper.status
     val undoState: StateFlow<UndoState> = container.undoManager.state
@@ -1305,104 +1314,261 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     }
 
     fun deleteItems(paneId: PaneId, items: List<FileItem>, forcePermanent: Boolean = false) {
+        if (items.isEmpty()) return
         val tab = paneMutable(paneId).value.activeTab
+        val opId = UUID.randomUUID().toString()
+        val total = items.size.coerceAtLeast(1)
         viewModelScope.launch {
-            when {
-                tab.cloudAccountId != null -> {
-                    var ok = 0
-                    var lastErr: String? = null
-                    items.forEach { item ->
-                        val ref = CloudOAuthHelper.parseCloudUri(item.path) ?: return@forEach
-                        container.cloudManager.deleteItem(ref.accountId, ref.nodeId).fold(
-                            onSuccess = { ok++ },
-                            onFailure = { lastErr = it.message }
+            _localOperationProgress.value = FileOperationProgress(
+                id = opId,
+                type = FileOperationType.DELETE,
+                currentFileName = items.first().name,
+                processedItems = 0,
+                totalItems = total,
+                processedBytes = 0L,
+                totalBytes = 0L
+            )
+            try {
+                when {
+                    tab.cloudAccountId != null -> {
+                        var ok = 0
+                        var lastErr: String? = null
+                        items.forEachIndexed { idx, item ->
+                            _localOperationProgress.value = FileOperationProgress(
+                                id = opId,
+                                type = FileOperationType.DELETE,
+                                currentFileName = item.name,
+                                processedItems = idx,
+                                totalItems = total,
+                                processedBytes = 0L,
+                                totalBytes = 0L
+                            )
+                            val ref = CloudOAuthHelper.parseCloudUri(item.path)
+                            if (ref != null) {
+                                container.cloudManager.deleteItem(ref.accountId, ref.nodeId).fold(
+                                    onSuccess = { ok++ },
+                                    onFailure = { lastErr = it.message }
+                                )
+                            }
+                            _localOperationProgress.value = FileOperationProgress(
+                                id = opId,
+                                type = FileOperationType.DELETE,
+                                currentFileName = item.name,
+                                processedItems = idx + 1,
+                                totalItems = total,
+                                processedBytes = 0L,
+                                totalBytes = 0L
+                            )
+                        }
+                        clearSelection(paneId)
+                        loadPane(paneId)
+                        if (ok > 0) {
+                            showMessage("Removed $ok cloud item(s)")
+                        } else {
+                            showMessage("Cloud delete failed: ${lastErr ?: "Unknown error"}")
+                        }
+                    }
+                    tab.remoteServer != null -> {
+                        var ok = 0
+                        items.forEachIndexed { idx, item ->
+                            _localOperationProgress.value = FileOperationProgress(
+                                id = opId,
+                                type = FileOperationType.DELETE,
+                                currentFileName = item.name,
+                                processedItems = idx,
+                                totalItems = total,
+                                processedBytes = 0L,
+                                totalBytes = 0L
+                            )
+                            if (container.remoteFileClient.delete(tab.remoteServer, item.path, item.isDirectory).isSuccess) ok++
+                            _localOperationProgress.value = FileOperationProgress(
+                                id = opId,
+                                type = FileOperationType.DELETE,
+                                currentFileName = item.name,
+                                processedItems = idx + 1,
+                                totalItems = total,
+                                processedBytes = 0L,
+                                totalBytes = 0L
+                            )
+                        }
+                        clearSelection(paneId); loadPane(paneId); showMessage("Deleted $ok remote item(s)")
+                    }
+                    else -> {
+                        val useBin = settings.value.useRecycleBin && !forcePermanent
+                        container.fileSystemRepository.deleteItemsDetailed(
+                            items = items,
+                            useRecycleBin = useBin,
+                            rootEnabled = settings.value.rootExplorerEnabled,
+                            shizukuEnabled = settings.value.shizukuEnabled,
+                            onProgress = { currentName, done, totalCount ->
+                                _localOperationProgress.value = FileOperationProgress(
+                                    id = opId,
+                                    type = FileOperationType.DELETE,
+                                    currentFileName = currentName,
+                                    processedItems = done,
+                                    totalItems = totalCount,
+                                    processedBytes = 0L,
+                                    totalBytes = 0L
+                                )
+                            }
+                        ).fold(
+                            { outcome ->
+                                clearSelection(paneId)
+                                refreshAllPanes()
+                                if (outcome.recycledItems.isNotEmpty()) {
+                                    container.undoManager.record(UndoableOperation.RecycleDelete(outcome.recycledItems))
+                                    showUndoSnackbar("Moved ${outcome.totalDeleted} item(s) to Recycle Bin")
+                                } else {
+                                    showMessage("Permanently deleted ${outcome.totalDeleted} item(s)")
+                                }
+                            },
+                            { showMessage("Delete failed: ${it.message}") }
                         )
                     }
-                    clearSelection(paneId)
-                    loadPane(paneId)
-                    if (ok > 0) {
-                        showMessage("Removed $ok cloud item(s)")
-                    } else {
-                        showMessage("Cloud delete failed: ${lastErr ?: "Unknown error"}")
-                    }
                 }
-                tab.remoteServer != null -> {
-                    var ok = 0; items.forEach { if (container.remoteFileClient.delete(tab.remoteServer, it.path, it.isDirectory).isSuccess) ok++ }
-                    clearSelection(paneId); loadPane(paneId); showMessage("Deleted $ok remote item(s)")
-                }
-                else -> {
-                    val useBin = settings.value.useRecycleBin && !forcePermanent
-                    container.fileSystemRepository.deleteItemsDetailed(items, useBin, settings.value.rootExplorerEnabled, settings.value.shizukuEnabled).fold(
-                        { outcome ->
-                            clearSelection(paneId)
-                            refreshAllPanes()
-                            if (outcome.recycledItems.isNotEmpty()) {
-                                container.undoManager.record(UndoableOperation.RecycleDelete(outcome.recycledItems))
-                                showUndoSnackbar("Moved ${outcome.totalDeleted} item(s) to Recycle Bin")
-                            } else {
-                                showMessage("Permanently deleted ${outcome.totalDeleted} item(s)")
-                            }
-                        },
-                        { showMessage("Delete failed: ${it.message}") }
-                    )
+            } finally {
+                delay(550)
+                if (_localOperationProgress.value?.id == opId) {
+                    _localOperationProgress.value = null
                 }
             }
         }
     }
 
     fun createArchiveFromSelection(paneId: PaneId, items: List<FileItem>, archiveName: String, format: ArchiveFormat, password: String?) {
+        if (items.isEmpty()) return
         val parent = paneMutable(paneId).value.activeTab.path
+        val opId = UUID.randomUUID().toString()
         viewModelScope.launch {
             val clean = if (archiveName.endsWith(".${format.extension}", true)) archiveName else "$archiveName.${format.extension}"
-            showMessage("Creating $clean...")
-            container.archiveManager.createArchive(items.map { File(it.path) }, File(parent, clean), format, password?.ifBlank { null })
-                .fold({ clearSelection(paneId); refreshAllPanes(); showMessage("Created ${it.name}") }, { showMessage(it.message ?: "Archive creation failed") })
+            _localOperationProgress.value = FileOperationProgress(
+                id = opId,
+                type = FileOperationType.COMPRESS,
+                currentFileName = clean,
+                processedItems = 0,
+                totalItems = items.size.coerceAtLeast(1),
+                processedBytes = 0L,
+                totalBytes = 0L
+            )
+            try {
+                container.archiveManager.createArchive(
+                    sources = items.map { File(it.path) },
+                    outputFile = File(parent, clean),
+                    format = format,
+                    password = password?.ifBlank { null },
+                    onProgress = { ap ->
+                        val entryLabel = ap.currentEntry.trimEnd('/').substringAfterLast('/').ifBlank { clean }
+                        _localOperationProgress.value = FileOperationProgress(
+                            id = opId,
+                            type = FileOperationType.COMPRESS,
+                            currentFileName = entryLabel,
+                            processedItems = ap.processedEntries,
+                            totalItems = ap.totalEntries.coerceAtLeast(1),
+                            processedBytes = 0L,
+                            totalBytes = 0L
+                        )
+                    }
+                ).fold(
+                    {
+                        val current = _localOperationProgress.value
+                        if (current != null && current.id == opId) {
+                            _localOperationProgress.value = current.copy(processedItems = current.totalItems)
+                        }
+                        clearSelection(paneId)
+                        refreshAllPanes()
+                        showMessage("Created ${it.name}")
+                    },
+                    { showMessage(it.message ?: "Archive creation failed") }
+                )
+            } finally {
+                delay(550)
+                if (_localOperationProgress.value?.id == opId) {
+                    _localOperationProgress.value = null
+                }
+            }
         }
     }
 
     fun extractArchive(paneId: PaneId, archivePath: String, extractToSubfolder: Boolean, password: String? = null, selectedInternalPaths: Set<String>? = null) {
         val af = File(archivePath); val parent = af.parentFile ?: File(primaryRoot)
         val dest = if (extractToSubfolder) File(parent, af.nameWithoutExtension) else parent
+        val opId = UUID.randomUUID().toString()
         viewModelScope.launch {
-            showMessage("Extracting ${af.name}...")
-            val beforeSnapshot = withContext(Dispatchers.IO) {
-                dest.exists() to dest.list()?.toSet().orEmpty()
-            }
-            container.archiveManager.extractArchive(af, dest, password?.ifBlank { null }, selectedInternalPaths).fold(
-                {
-                    val entries = withContext(Dispatchers.IO) {
-                        collectExtractedEntries(dest, extractToSubfolder, beforeSnapshot.first, beforeSnapshot.second)
-                    }
-                    refreshAllPanes()
-                    if (entries.isNotEmpty()) {
-                        val redoFn: (suspend () -> List<ExtractEntry>)? = if (password.isNullOrBlank()) {
-                            suspend {
-                                val preExisted = dest.exists()
-                                val preNames = dest.list()?.toSet().orEmpty()
-                                container.archiveManager.extractArchive(af, dest, null, selectedInternalPaths).getOrThrow()
-                                collectExtractedEntries(dest, extractToSubfolder, preExisted, preNames)
-                            }
-                        } else null
-                        container.undoManager.record(
-                            UndoableOperation.Extract(
-                                archivePath = archivePath,
-                                destinationDir = dest.absolutePath,
-                                extractToSubfolder = extractToSubfolder,
-                                entries = entries,
-                                redoExtractor = redoFn
-                            )
-                        )
-                        showUndoSnackbar("Extracted to ${dest.name}")
-                    } else {
-                        showMessage("Extracted to ${dest.name}")
-                    }
-                },
-                { err ->
-                    val m = err.message ?: "Extraction failed"
-                    if (m.contains("password", true) || m.contains("encrypt", true)) _pendingArchivePassword.value = PendingArchivePrompt(archivePath, paneId, true, dest.absolutePath)
-                    showMessage(m)
-                }
+            _localOperationProgress.value = FileOperationProgress(
+                id = opId,
+                type = FileOperationType.EXTRACT,
+                currentFileName = af.name,
+                processedItems = 0,
+                totalItems = 1,
+                processedBytes = 0L,
+                totalBytes = 0L
             )
+            try {
+                val beforeSnapshot = withContext(Dispatchers.IO) {
+                    dest.exists() to dest.list()?.toSet().orEmpty()
+                }
+                container.archiveManager.extractArchive(
+                    archiveFile = af,
+                    destinationDir = dest,
+                    password = password?.ifBlank { null },
+                    selectedInternalPaths = selectedInternalPaths,
+                    onProgress = { ap ->
+                        val entryLabel = ap.currentEntry.trimEnd('/').substringAfterLast('/').ifBlank { af.name }
+                        _localOperationProgress.value = FileOperationProgress(
+                            id = opId,
+                            type = FileOperationType.EXTRACT,
+                            currentFileName = entryLabel,
+                            processedItems = ap.processedEntries,
+                            totalItems = ap.totalEntries.coerceAtLeast(1),
+                            processedBytes = 0L,
+                            totalBytes = 0L
+                        )
+                    }
+                ).fold(
+                    {
+                        val current = _localOperationProgress.value
+                        if (current != null && current.id == opId) {
+                            _localOperationProgress.value = current.copy(processedItems = current.totalItems)
+                        }
+                        val entries = withContext(Dispatchers.IO) {
+                            collectExtractedEntries(dest, extractToSubfolder, beforeSnapshot.first, beforeSnapshot.second)
+                        }
+                        refreshAllPanes()
+                        if (entries.isNotEmpty()) {
+                            val redoFn: (suspend () -> List<ExtractEntry>)? = if (password.isNullOrBlank()) {
+                                suspend {
+                                    val preExisted = dest.exists()
+                                    val preNames = dest.list()?.toSet().orEmpty()
+                                    container.archiveManager.extractArchive(af, dest, null, selectedInternalPaths).getOrThrow()
+                                    collectExtractedEntries(dest, extractToSubfolder, preExisted, preNames)
+                                }
+                            } else null
+                            container.undoManager.record(
+                                UndoableOperation.Extract(
+                                    archivePath = archivePath,
+                                    destinationDir = dest.absolutePath,
+                                    extractToSubfolder = extractToSubfolder,
+                                    entries = entries,
+                                    redoExtractor = redoFn
+                                )
+                            )
+                            showUndoSnackbar("Extracted to ${dest.name}")
+                        } else {
+                            showMessage("Extracted to ${dest.name}")
+                        }
+                    },
+                    { err ->
+                        val m = err.message ?: "Extraction failed"
+                        if (m.contains("password", true) || m.contains("encrypt", true)) _pendingArchivePassword.value = PendingArchivePrompt(archivePath, paneId, true, dest.absolutePath)
+                        showMessage(m)
+                    }
+                )
+            } finally {
+                delay(550)
+                if (_localOperationProgress.value?.id == opId) {
+                    _localOperationProgress.value = null
+                }
+            }
         }
     }
 

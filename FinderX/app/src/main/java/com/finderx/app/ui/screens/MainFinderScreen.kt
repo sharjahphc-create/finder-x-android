@@ -27,13 +27,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -85,6 +82,7 @@ import com.finderx.app.ui.components.DropConfirmationDialog
 import com.finderx.app.ui.components.FilePaneView
 import com.finderx.app.ui.components.FinderSidebar
 import com.finderx.app.ui.components.FinderTopBar
+import com.finderx.app.ui.components.FloatingOperationProgressWheel
 import com.finderx.app.ui.components.IncomingFileDialog
 import com.finderx.app.ui.components.PropertiesDialog
 import com.finderx.app.ui.components.QuickLookDialog
@@ -461,44 +459,6 @@ fun MainFinderScreen(
                         )
                         HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
 
-                        // Background file operation progress bar
-                        operationProgress?.takeIf { !it.isCompleted && !it.isCancelled }?.let { prog ->
-                            Surface(
-                                color = finderColors.chromeSurface,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        Text(
-                                            "${prog.type.label}: ${prog.currentFileName} (${prog.processedItems}/${prog.totalItems})",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        IconButton(
-                                            onClick = { FileOperationService.togglePause(context) },
-                                            modifier = Modifier.size(if (isTv) 40.dp else 28.dp).tvFocusRing(RoundedCornerShape(8.dp))
-                                        ) {
-                                            Icon(
-                                                if (prog.isPaused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
-                                                "Pause/Resume",
-                                                modifier = Modifier.size(18.dp.tvScaled(isTv))
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { FileOperationService.cancel(context) },
-                                            modifier = Modifier.size(if (isTv) 40.dp else 28.dp).tvFocusRing(RoundedCornerShape(8.dp))
-                                        ) {
-                                            Icon(Icons.Outlined.Close, "Cancel", modifier = Modifier.size(18.dp.tvScaled(isTv)))
-                                        }
-                                    }
-                                    LinearProgressIndicator(progress = { prog.fraction }, modifier = Modifier.fillMaxWidth().height(4.dp))
-                                }
-                            }
-                            HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
-                        }
-
                         // Active Section Router
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             when (currentSection) {
@@ -762,6 +722,22 @@ fun MainFinderScreen(
                                     allowTvPairing = wifiShareState.allowPairing,
                                     onToggleAllowTvPairing = { viewModel.container.wifiShareEngine.setAllowPairing(it) },
                                     onMessage = { viewModel.showMessage(it) }
+                                )
+                            }
+
+                            // Floating circular progress wheel with percentage inside for Copy, Move, Delete, Compress & Extract
+                            operationProgress?.takeIf { !it.isCancelled }?.let { prog ->
+                                FloatingOperationProgressWheel(
+                                    progress = prog,
+                                    onTogglePause = { FileOperationService.togglePause(context) },
+                                    onCancel = { FileOperationService.cancel(context) },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(
+                                            start = 16.dp,
+                                            end = 16.dp,
+                                            bottom = if (isTv) 28.dp else 20.dp
+                                        )
                                 )
                             }
                         }

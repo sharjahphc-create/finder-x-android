@@ -131,6 +131,7 @@ class FileOperationService : Service() {
                         waitWhilePaused = { while (isPaused.get() && !isCancelled.get()) delay(150) },
                         shizukuEnabled = shizukuEnabled
                     )
+                    updateProgress((_progress.value ?: initial).copy(currentFileName = src.name, processedItems = idx + 1, processedBytes = processedBytes))
                     if (!outcome.skipped) outcomes += outcome
                 }
                 _progress.update { it?.copy(processedItems = sources.size, processedBytes = totalBytes, isCompleted = !isCancelled.get(), isCancelled = isCancelled.get()) }

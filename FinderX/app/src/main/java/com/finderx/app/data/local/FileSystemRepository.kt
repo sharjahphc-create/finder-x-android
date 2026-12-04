@@ -214,12 +214,20 @@ class FileSystemRepository(
     suspend fun deleteItems(items: List<FileItem>, useRecycleBin: Boolean, rootEnabled: Boolean, shizukuEnabled: Boolean = false): Result<Int> =
         deleteItemsDetailed(items, useRecycleBin, rootEnabled, shizukuEnabled).map { it.totalDeleted }
 
-    suspend fun deleteItemsDetailed(items: List<FileItem>, useRecycleBin: Boolean, rootEnabled: Boolean, shizukuEnabled: Boolean = false): Result<DeleteOutcome> = withContext(Dispatchers.IO) {
+    suspend fun deleteItemsDetailed(
+        items: List<FileItem>,
+        useRecycleBin: Boolean,
+        rootEnabled: Boolean,
+        shizukuEnabled: Boolean = false,
+        onProgress: (currentName: String, processedItems: Int, totalItems: Int) -> Unit = { _, _, _ -> }
+    ): Result<DeleteOutcome> = withContext(Dispatchers.IO) {
         runCatching {
             var count = 0
             var permanentCount = 0
             val recycled = mutableListOf<RecycleBinItem>()
-            for (item in items) {
+            val total = items.size.coerceAtLeast(1)
+            items.forEachIndexed { idx, item ->
+                onProgress(item.name, idx, total)
                 if (item.safUri != null) {
                     if (safFileHelper.delete(item.safUri)) {
                         count++
@@ -232,15 +240,17 @@ class FileSystemRepository(
                     }
                 } else {
                     val file = File(item.path)
-                    if (!file.exists()) continue
-                    if (useRecycleBin) {
-                        recycled += recycleBinManager.moveToRecycleBin(file)
-                        count++
-                    } else if (file.deleteRecursively() || (shizukuEnabled && shizukuFileHelper.delete(file.absolutePath)) || (rootEnabled && rootShellHelper.delete(file.absolutePath))) {
-                        count++
-                        permanentCount++
+                    if (file.exists()) {
+                        if (useRecycleBin) {
+                            recycled += recycleBinManager.moveToRecycleBin(file)
+                            count++
+                        } else if (file.deleteRecursively() || (shizukuEnabled && shizukuFileHelper.delete(file.absolutePath)) || (rootEnabled && rootShellHelper.delete(file.absolutePath))) {
+                            count++
+                            permanentCount++
+                        }
                     }
                 }
+                onProgress(item.name, idx + 1, total)
             }
             DeleteOutcome(totalDeleted = count, recycledItems = recycled, permanentCount = permanentCount)
         }
