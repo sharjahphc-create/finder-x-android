@@ -3,7 +3,6 @@ package com.finderx.app.ui.screens
 import android.content.res.Configuration
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
@@ -585,7 +584,7 @@ fun MainFinderScreen(
                                         }
 
                                         // Dimming scrim behind expanded SpeedDialFab
-                                        AnimatedVisibility(
+                                        androidx.compose.animation.AnimatedVisibility(
                                             visible = showSpeedDialFab && speedDialExpanded,
                                             enter = fadeIn(),
                                             exit = fadeOut(),

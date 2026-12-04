@@ -184,7 +184,7 @@ private fun SpeedDialMenuPill(
 
     Surface(
         shape = pillShape,
-        color = finderColors.glassChrome,
+        color = finderColors.chromeSurface,
         tonalElevation = 2.dp,
         shadowElevation = 4.dp,
         modifier = Modifier
