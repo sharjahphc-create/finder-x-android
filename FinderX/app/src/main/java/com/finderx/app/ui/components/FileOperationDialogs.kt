@@ -48,7 +48,6 @@ import com.finderx.app.data.model.ConflictResolution
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.SearchQuery
 import com.finderx.app.data.model.formatFileSize
-import com.finderx.app.data.network.ReceivedApkEvent
 import com.finderx.app.ui.state.IncomingExternalFile
 import com.finderx.app.ui.state.IncomingFileRequest
 import com.finderx.app.ui.tv.tvDialogInitialFocus
@@ -749,69 +748,6 @@ fun IncomingFileDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss, modifier = Modifier.tvFocusRing(dialogControlShape)) { Text("Cancel") }
-        }
-    )
-}
-
-@Composable
-fun ReceivedApkInstallDialog(
-    event: ReceivedApkEvent,
-    remainingInQueue: Int,
-    onInstall: (ReceivedApkEvent) -> Unit,
-    onCancel: (ReceivedApkEvent) -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = { onCancel(event) },
-        title = {
-            Text(
-                if (remainingInQueue > 1) "Install received app? (1 of $remainingInQueue)"
-                else "Install received app?"
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = event.fileName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "Received from ${event.senderName} • ${formatFileSize(event.file.length())}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                if (event.senderDeviceId != null) {
-                    Text(
-                        text = "Authenticated paired sender • Saved in Download/FinderX_Received",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF34C759)
-                    )
-                } else {
-                    Text(
-                        text = "Saved in Download/FinderX_Received",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onInstall(event) },
-                modifier = Modifier.tvDialogInitialFocus().tvFocusRing(dialogControlShape)
-            ) {
-                Text("Install")
-            }
-        },
-        dismissButton = {
-            TextButton(
-                onClick = { onCancel(event) },
-                modifier = Modifier.tvFocusRing(dialogControlShape)
-            ) {
-                Text(if (remainingInQueue > 1) "Skip" else "Cancel")
-            }
         }
     )
 }

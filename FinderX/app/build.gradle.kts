@@ -1,10 +1,29 @@
 import java.io.File
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
 }
+
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.isFile) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+fun resolveOptionalConfig(key: String): String {
+    val fromProject = (project.findProperty(key) as? String)?.trim().orEmpty()
+    if (fromProject.isNotEmpty()) return fromProject
+    val fromLocal = localProps.getProperty(key)?.trim().orEmpty()
+    if (fromLocal.isNotEmpty()) return fromLocal
+    return System.getenv(key)?.trim().orEmpty()
+}
+
+fun escapeForBuildConfig(value: String): String =
+    value.replace("\\", "\\\\").replace("\"", "\\\"")
 
 android {
     namespace = "com.finderx.app"
@@ -16,6 +35,13 @@ android {
         targetSdk = 34
         versionCode = 1
         versionName = "1.0.0"
+
+        val googleDriveClientId = escapeForBuildConfig(resolveOptionalConfig("GOOGLE_DRIVE_CLIENT_ID"))
+        val dropboxClientId = escapeForBuildConfig(resolveOptionalConfig("DROPBOX_CLIENT_ID"))
+        val oneDriveClientId = escapeForBuildConfig(resolveOptionalConfig("ONEDRIVE_CLIENT_ID"))
+        buildConfigField("String", "GOOGLE_DRIVE_CLIENT_ID", "\"$googleDriveClientId\"")
+        buildConfigField("String", "DROPBOX_CLIENT_ID", "\"$dropboxClientId\"")
+        buildConfigField("String", "ONEDRIVE_CLIENT_ID", "\"$oneDriveClientId\"")
 
         vectorDrawables {
             useSupportLibrary = true
@@ -79,6 +105,10 @@ android {
         aidl = true
     }
 
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     packaging {
         resources {
             excludes += setOf(
@@ -115,6 +145,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.ktx)
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.browser)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

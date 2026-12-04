@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.finderx.app.data.model.CloudProviderType
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.formatFileSize
 import com.finderx.app.service.ApkInstallResultReceiver
@@ -80,8 +81,8 @@ import com.finderx.app.ui.components.FinderSidebar
 import com.finderx.app.ui.components.FinderTopBar
 import com.finderx.app.ui.components.IncomingFileDialog
 import com.finderx.app.ui.components.PropertiesDialog
+import com.finderx.app.ui.components.ApkInstallReviewDialog
 import com.finderx.app.ui.components.QuickLookDialog
-import com.finderx.app.ui.components.ReceivedApkInstallDialog
 import com.finderx.app.ui.components.RenameDialog
 import com.finderx.app.ui.components.SearchFilterDialog
 import com.finderx.app.ui.icons.FinderItemIcon
@@ -113,7 +114,8 @@ fun MainFinderScreen(
     onRequestAllFilesAccess: () -> Unit,
     canInstallApps: Boolean,
     onInstallApk: (PendingApkInstallRequest) -> Unit,
-    onRequestInstallAppsPermission: () -> Unit
+    onRequestInstallAppsPermission: () -> Unit,
+    onConnectCloudProvider: (CloudProviderType) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -126,6 +128,7 @@ fun MainFinderScreen(
     val bookmarks by viewModel.bookmarks.collectAsState()
     val volumes by viewModel.storageVolumes.collectAsState()
     val savedServers by viewModel.savedServers.collectAsState()
+    val cloudAccounts by viewModel.cloudAccounts.collectAsState()
     val currentSection by viewModel.currentSection.collectAsState()
     val dualPaneEnabled by viewModel.dualPaneEnabled.collectAsState()
     val activePaneId by viewModel.activePaneId.collectAsState()
@@ -145,6 +148,7 @@ fun MainFinderScreen(
     val shizukuStatus by viewModel.shizukuStatus.collectAsState()
     val pendingApkInstall by viewModel.pendingApkInstall.collectAsState()
     val receivedApkQueue by viewModel.receivedApkQueue.collectAsState()
+    val activeReceivedApkReview by viewModel.activeReceivedApkReview.collectAsState()
     val pairedDevices by viewModel.pairedDevices.collectAsState()
     val wifiShareState by viewModel.wifiShareState.collectAsState()
     val incomingFileRequest by viewModel.incomingFileRequest.collectAsState()
@@ -167,7 +171,7 @@ fun MainFinderScreen(
     val hasAnyModal = showCreateDialog || showSearchDialog || renameTarget != null ||
         deleteTarget != null || compressTarget != null || batchRenameTarget != null ||
         quickLookItem != null || properties != null || pendingArchivePassword != null ||
-        conflictRequest != null || incomingFileRequest != null || receivedApkQueue.isNotEmpty()
+        conflictRequest != null || incomingFileRequest != null || activeReceivedApkReview != null
 
     LaunchedEffect(snackbarNotice?.id) {
         val notice = snackbarNotice ?: return@LaunchedEffect
@@ -289,10 +293,12 @@ fun MainFinderScreen(
                 FinderSidebar(
                     currentSection = currentSection,
                     activePath = activePane.activeTab.path,
+                    activeCloudAccountId = activePane.activeTab.cloudAccountId,
                     activeTag = tagFilter.tagColor,
                     bookmarks = bookmarks,
                     volumes = volumes,
                     savedServers = savedServers,
+                    cloudAccounts = cloudAccounts,
                     onSelectSection = {
                         viewModel.selectSection(it)
                         if (!isWideScreen) scope.launch { drawerState.close() }
@@ -303,6 +309,10 @@ fun MainFinderScreen(
                     },
                     onSelectServer = {
                         viewModel.openRemoteServerInPane(it)
+                        if (!isWideScreen) scope.launch { drawerState.close() }
+                    },
+                    onSelectCloudAccount = {
+                        viewModel.openCloudAccountInPane(it)
                         if (!isWideScreen) scope.launch { drawerState.close() }
                     },
                     onSelectTag = {
@@ -557,9 +567,23 @@ fun MainFinderScreen(
                                     toolsEngine = viewModel.container.fileToolsEngine,
                                     settings = settings,
                                     defaultRootPath = viewModel.container.fileSystemRepository.getPrimaryStoragePath(),
-                                    onSaveConfig = { port, user, pass, anon, ro, root ->
+                                    onSaveConfig = { cfg ->
                                         viewModel.updateSettings {
-                                            it.copy(ftpPort = port, ftpUsername = user, ftpPassword = pass, ftpAnonymous = anon, ftpReadOnly = ro, ftpRootPath = root)
+                                            it.copy(
+                                                ftpPort = cfg.port,
+                                                ftpUsername = cfg.username,
+                                                ftpPassword = cfg.password,
+                                                ftpAnonymous = cfg.allowAnonymous,
+                                                ftpReadOnly = cfg.readOnly,
+                                                ftpRootPath = cfg.rootPath,
+                                                ftpEnableFtps = cfg.enableExplicitFtps,
+                                                ftpRequireTls = cfg.requireTls,
+                                                ftpPassivePortStart = cfg.passivePortStart,
+                                                ftpPassivePortEnd = cfg.passivePortEnd,
+                                                ftpMaxConnections = cfg.maxConnections,
+                                                ftpIdleTimeoutSeconds = cfg.idleTimeoutSeconds,
+                                                ftpIpAllowList = cfg.ipAllowList
+                                            )
                                         }
                                     },
                                     onMessage = { viewModel.showMessage(it) }
@@ -579,8 +603,12 @@ fun MainFinderScreen(
                                 AppSection.NETWORK -> NetworkClientScreen(
                                     credentialStore = viewModel.container.secureCredentialStore,
                                     remoteClient = viewModel.container.remoteFileClient,
-                                    cloudStubs = viewModel.container.fileToolsEngine.getCloudProviderStubs(),
+                                    configuredCloudProviders = viewModel.configuredCloudProviders,
+                                    cloudAccounts = cloudAccounts,
                                     onConnectServer = { viewModel.openRemoteServerInPane(it) },
+                                    onConnectCloudProvider = onConnectCloudProvider,
+                                    onBrowseCloudAccount = { viewModel.openCloudAccountInPane(it) },
+                                    onDisconnectCloudAccount = { viewModel.disconnectCloudAccount(it.id) },
                                     onMessage = { viewModel.showMessage(it) }
                                 )
                                 AppSection.TOOLS -> ToolsHubScreen(
@@ -740,12 +768,14 @@ fun MainFinderScreen(
         )
     }
 
-    receivedApkQueue.firstOrNull()?.let { evt ->
-        ReceivedApkInstallDialog(
-            event = evt,
-            remainingInQueue = receivedApkQueue.size,
+    activeReceivedApkReview?.let { reviewState ->
+        ApkInstallReviewDialog(
+            state = reviewState,
+            remainingInQueue = receivedApkQueue.size.coerceAtLeast(1),
             onInstall = { viewModel.acceptReceivedApkInstall(it) },
-            onCancel = { viewModel.declineReceivedApkInstall(it) }
+            onCancel = { viewModel.declineReceivedApkInstall(it) },
+            onToggleTrustSender = { deviceId, trusted -> viewModel.setPairedSenderTrusted(deviceId, trusted) },
+            onCopiedMessage = { viewModel.showMessage(it) }
         )
     }
 }

@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.finderx.app.data.cloud.CloudOAuthHelper
 import com.finderx.app.data.local.CopyEntry
 import com.finderx.app.data.local.ExtractEntry
 import com.finderx.app.data.local.MoveEntry
@@ -18,6 +19,9 @@ import com.finderx.app.data.model.ApkInstallStatus
 import com.finderx.app.data.model.ArchiveFormat
 import com.finderx.app.data.model.BatchRenamePreview
 import com.finderx.app.data.model.BookmarkItem
+import com.finderx.app.data.model.CloudAccount
+import com.finderx.app.data.model.CloudBreadcrumbEntry
+import com.finderx.app.data.model.CloudProviderType
 import com.finderx.app.data.model.ConflictRequest
 import com.finderx.app.data.model.FileCategory
 import com.finderx.app.data.model.FileItem
@@ -35,6 +39,8 @@ import com.finderx.app.data.model.ViewMode
 import com.finderx.app.data.network.ReceivedApkEvent
 import com.finderx.app.data.network.ShareQueueItem
 import com.finderx.app.data.network.WifiShareState
+import com.finderx.app.data.tools.ApkSafetyValidator
+import com.finderx.app.data.tools.BundleValidationResult
 import com.finderx.app.data.tools.LocalApkFileInfo
 import com.finderx.app.di.AppContainer
 import com.finderx.app.service.ApkInstallResultReceiver
@@ -63,6 +69,8 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     val bookmarks: StateFlow<List<BookmarkItem>> = container.settingsRepository.bookmarksFlow.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val fileTags: StateFlow<Map<String, TagColor>> = container.settingsRepository.tagsFlow.stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
     val savedServers: StateFlow<List<SavedServer>> = container.secureCredentialStore.servers
+    val cloudAccounts: StateFlow<List<CloudAccount>> = container.cloudManager.accounts
+    val configuredCloudProviders: List<CloudProviderType> = container.cloudManager.configuredProviders
     val pairedDevices: StateFlow<List<PairedDevice>> = container.wifiShareEngine.pairedDevices
     val wifiShareState: StateFlow<WifiShareState> = container.wifiShareEngine.state
     val operationProgress: StateFlow<FileOperationProgress?> = FileOperationService.progress
@@ -124,6 +132,12 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     private val _receivedApkQueue = MutableStateFlow<List<ReceivedApkEvent>>(emptyList())
     val receivedApkQueue: StateFlow<List<ReceivedApkEvent>> = _receivedApkQueue.asStateFlow()
 
+    private val _activeReceivedApkReview = MutableStateFlow<ReceivedApkReviewState?>(null)
+    val activeReceivedApkReview: StateFlow<ReceivedApkReviewState?> = _activeReceivedApkReview.asStateFlow()
+
+    @Volatile
+    private var awaitingReceivedInstallTransferId: String? = null
+
     private val _incomingFileRequest = MutableStateFlow<IncomingFileRequest?>(null)
     val incomingFileRequest: StateFlow<IncomingFileRequest?> = _incomingFileRequest.asStateFlow()
 
@@ -132,10 +146,16 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         FileOperationService.onTransferCompletedCallback = { isMove, outcomes ->
             viewModelScope.launch { onTransferCompleted(isMove, outcomes) }
         }
+        FileOperationService.onCloudTransferFinishedCallback = { msg ->
+            showMessage(msg)
+        }
         viewModelScope.launch {
             container.wifiShareEngine.apkReceived.collect { evt ->
                 _receivedApkQueue.update { cur ->
                     if (cur.any { it.transferId == evt.transferId }) cur else cur + evt
+                }
+                if (_activeReceivedApkReview.value == null && awaitingReceivedInstallTransferId == null) {
+                    inspectNextReceivedApk()
                 }
             }
         }
@@ -147,6 +167,12 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
                     status = outcome.status,
                     reason = outcome.reason
                 )
+                if (awaitingReceivedInstallTransferId == tid) {
+                    awaitingReceivedInstallTransferId = null
+                    if (_activeReceivedApkReview.value == null && _receivedApkQueue.value.isNotEmpty()) {
+                        inspectNextReceivedApk()
+                    }
+                }
             }
         }
         viewModelScope.launch {
@@ -210,9 +236,124 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     fun refreshAllPanes() { refreshVolumes(); loadPane(PaneId.LEFT); if (_dualPaneEnabled.value) loadPane(PaneId.RIGHT) }
     fun navigateActivePane(path: String) { _currentSection.value = AppSection.FILES; navigatePane(_activePaneId.value, path) }
 
-    fun navigatePane(paneId: PaneId, newPath: String) {
+    fun beginCloudSignIn(provider: CloudProviderType): Result<String> =
+        container.cloudManager.beginAuthorization(provider)
+
+    fun handleCloudOAuthRedirect(uriString: String) {
+        showMessage("Completing cloud sign-in...")
+        viewModelScope.launch {
+            container.cloudManager.handleAuthRedirect(uriString).fold(
+                onSuccess = { account ->
+                    val label = account.email.ifBlank { account.displayName }
+                    showMessage("Connected ${account.provider.displayName} ($label)")
+                    openCloudAccountInPane(account)
+                },
+                onFailure = { err ->
+                    showMessage(err.message ?: "Cloud sign-in failed")
+                }
+            )
+        }
+    }
+
+    fun disconnectCloudAccount(accountId: String) {
+        val account = container.cloudManager.getAccount(accountId)
+        container.cloudManager.disconnectAccount(accountId)
+        listOf(PaneId.LEFT, PaneId.RIGHT).forEach { pid ->
+            if (paneMutable(pid).value.activeTab.cloudAccountId == accountId) {
+                navigatePane(pid, primaryRoot)
+            }
+        }
+        showMessage("Disconnected ${account?.provider?.displayName ?: "cloud account"}")
+    }
+
+    fun openCloudAccountInPane(account: CloudAccount) {
+        _currentSection.value = AppSection.FILES
+        openCloudFolderInPane(
+            paneId = _activePaneId.value,
+            account = account,
+            folderId = account.provider.rootFolderId,
+            displayPath = "/",
+            breadcrumbs = listOf(
+                CloudBreadcrumbEntry(
+                    folderId = account.provider.rootFolderId,
+                    label = account.provider.displayName,
+                    displayPath = "/"
+                )
+            )
+        )
+    }
+
+    private fun openCloudFolderInPane(
+        paneId: PaneId,
+        account: CloudAccount,
+        folderId: String,
+        displayPath: String,
+        breadcrumbs: List<CloudBreadcrumbEntry>
+    ) {
         val tab = paneMutable(paneId).value.activeTab
-        replaceActiveTab(paneId, tab.copy(path = newPath, title = folderTitle(newPath), backStack = if (tab.path != newPath) tab.backStack + tab.path else tab.backStack, forwardStack = emptyList(), archiveContainerPath = null, archiveInternalPrefix = "", remoteServer = null))
+        val normDisplay = CloudOAuthHelper.normalizeDisplayPath(displayPath)
+        val cloudUri = CloudOAuthHelper.buildCloudUri(account.id, folderId, normDisplay)
+        val title = if (normDisplay == "/") {
+            account.provider.displayName
+        } else {
+            "${account.provider.displayName}: ${normDisplay.substringAfterLast('/')}"
+        }
+        replaceActiveTab(
+            paneId,
+            tab.copy(
+                path = cloudUri,
+                title = title,
+                backStack = if (tab.path != cloudUri) tab.backStack + tab.path else tab.backStack,
+                forwardStack = emptyList(),
+                archiveContainerPath = null,
+                archiveInternalPrefix = "",
+                remoteServer = null,
+                cloudAccountId = account.id,
+                cloudFolderId = folderId,
+                cloudDisplayPath = normDisplay,
+                cloudBreadcrumbs = breadcrumbs
+            )
+        )
+        loadPane(paneId)
+    }
+
+    fun navigatePane(paneId: PaneId, newPath: String) {
+        if (CloudOAuthHelper.isCloudUri(newPath)) {
+            val ref = CloudOAuthHelper.parseCloudUri(newPath) ?: return
+            val account = container.cloudManager.getAccount(ref.accountId)
+            if (account == null) {
+                showMessage("Cloud account is no longer connected")
+                return
+            }
+            val currentTab = paneMutable(paneId).value.activeTab
+            val existingIdx = currentTab.cloudBreadcrumbs.indexOfFirst {
+                it.folderId == ref.nodeId && currentTab.cloudAccountId == account.id
+            }
+            val crumbs = if (existingIdx >= 0) {
+                currentTab.cloudBreadcrumbs.take(existingIdx + 1)
+            } else {
+                buildCloudBreadcrumbsFallback(account, ref.nodeId, ref.displayPath)
+            }
+            openCloudFolderInPane(paneId, account, ref.nodeId, ref.displayPath, crumbs)
+            return
+        }
+        val tab = paneMutable(paneId).value.activeTab
+        replaceActiveTab(
+            paneId,
+            tab.copy(
+                path = newPath,
+                title = folderTitle(newPath),
+                backStack = if (tab.path != newPath) tab.backStack + tab.path else tab.backStack,
+                forwardStack = emptyList(),
+                archiveContainerPath = null,
+                archiveInternalPrefix = "",
+                remoteServer = null,
+                cloudAccountId = null,
+                cloudFolderId = null,
+                cloudDisplayPath = "/",
+                cloudBreadcrumbs = emptyList()
+            )
+        )
         persistLastPath(paneId, newPath)
         loadPane(paneId)
     }
@@ -220,14 +361,45 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     fun openRemoteServerInPane(server: SavedServer, remotePath: String = server.basePath.ifBlank { "/" }) {
         val paneId = _activePaneId.value; _currentSection.value = AppSection.FILES
         val tab = paneMutable(paneId).value.activeTab
-        replaceActiveTab(paneId, tab.copy(path = remotePath, title = "${server.displayName}: ${remotePath.substringAfterLast('/').ifEmpty { "/" }}", backStack = tab.backStack + tab.path, forwardStack = emptyList(), archiveContainerPath = null, archiveInternalPrefix = "", remoteServer = server))
+        replaceActiveTab(
+            paneId,
+            tab.copy(
+                path = remotePath,
+                title = "${server.displayName}: ${remotePath.substringAfterLast('/').ifEmpty { "/" }}",
+                backStack = tab.backStack + tab.path,
+                forwardStack = emptyList(),
+                archiveContainerPath = null,
+                archiveInternalPrefix = "",
+                remoteServer = server,
+                cloudAccountId = null,
+                cloudFolderId = null,
+                cloudDisplayPath = "/",
+                cloudBreadcrumbs = emptyList()
+            )
+        )
         loadPane(paneId)
     }
 
     fun openArchiveInPane(paneId: PaneId, archivePath: String, internalPrefix: String = "", password: String? = null) {
         val tab = paneMutable(paneId).value.activeTab
         val title = if (internalPrefix.isBlank()) File(archivePath).name else internalPrefix.substringAfterLast('/')
-        replaceActiveTab(paneId, tab.copy(path = if (internalPrefix.isBlank()) archivePath else "$archivePath!/$internalPrefix", title = title, backStack = tab.backStack + tab.path, forwardStack = emptyList(), archiveContainerPath = archivePath, archiveInternalPrefix = internalPrefix, archivePassword = password ?: tab.archivePassword, remoteServer = null))
+        replaceActiveTab(
+            paneId,
+            tab.copy(
+                path = if (internalPrefix.isBlank()) archivePath else "$archivePath!/$internalPrefix",
+                title = title,
+                backStack = tab.backStack + tab.path,
+                forwardStack = emptyList(),
+                archiveContainerPath = archivePath,
+                archiveInternalPrefix = internalPrefix,
+                archivePassword = password ?: tab.archivePassword,
+                remoteServer = null,
+                cloudAccountId = null,
+                cloudFolderId = null,
+                cloudDisplayPath = "/",
+                cloudBreadcrumbs = emptyList()
+            )
+        )
         loadPane(paneId)
     }
 
@@ -235,10 +407,29 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         val tab = paneMutable(paneId).value.activeTab
         if (tab.backStack.isEmpty()) return false
         val prev = tab.backStack.last()
-        replaceActiveTab(paneId, tab.copy(path = prev, title = folderTitle(prev), backStack = tab.backStack.dropLast(1), forwardStack = listOf(tab.path) + tab.forwardStack,
-            archiveContainerPath = if (prev.contains("!/")) prev.substringBefore("!/") else null,
-            archiveInternalPrefix = if (prev.contains("!/")) prev.substringAfter("!/") else "",
-            remoteServer = if (tab.remoteServer != null && prev.startsWith("/")) tab.remoteServer else null))
+        val prevCloud = CloudOAuthHelper.parseCloudUri(prev)
+        val prevAccount = prevCloud?.let { container.cloudManager.getAccount(it.accountId) }
+        val prevCrumbs = if (prevCloud != null && prevAccount != null) {
+            val idx = tab.cloudBreadcrumbs.indexOfFirst { it.folderId == prevCloud.nodeId && tab.cloudAccountId == prevAccount.id }
+            if (idx >= 0) tab.cloudBreadcrumbs.take(idx + 1) else buildCloudBreadcrumbsFallback(prevAccount, prevCloud.nodeId, prevCloud.displayPath)
+        } else emptyList()
+
+        replaceActiveTab(
+            paneId,
+            tab.copy(
+                path = prev,
+                title = folderTitle(prev),
+                backStack = tab.backStack.dropLast(1),
+                forwardStack = listOf(tab.path) + tab.forwardStack,
+                archiveContainerPath = if (prev.contains("!/")) prev.substringBefore("!/") else null,
+                archiveInternalPrefix = if (prev.contains("!/")) prev.substringAfter("!/") else "",
+                remoteServer = if (tab.remoteServer != null && prev.startsWith("/")) tab.remoteServer else null,
+                cloudAccountId = prevAccount?.id,
+                cloudFolderId = if (prevAccount != null) prevCloud.nodeId else null,
+                cloudDisplayPath = if (prevAccount != null) prevCloud.displayPath else "/",
+                cloudBreadcrumbs = prevCrumbs
+            )
+        )
         loadPane(paneId); return true
     }
 
@@ -246,13 +437,49 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         val tab = paneMutable(paneId).value.activeTab
         if (tab.forwardStack.isEmpty()) return
         val next = tab.forwardStack.first()
-        replaceActiveTab(paneId, tab.copy(path = next, title = folderTitle(next), backStack = tab.backStack + tab.path, forwardStack = tab.forwardStack.drop(1)))
+        val nextCloud = CloudOAuthHelper.parseCloudUri(next)
+        val nextAccount = nextCloud?.let { container.cloudManager.getAccount(it.accountId) }
+        val nextCrumbs = if (nextCloud != null && nextAccount != null) {
+            buildCloudBreadcrumbsFallback(nextAccount, nextCloud.nodeId, nextCloud.displayPath)
+        } else emptyList()
+
+        replaceActiveTab(
+            paneId,
+            tab.copy(
+                path = next,
+                title = folderTitle(next),
+                backStack = tab.backStack + tab.path,
+                forwardStack = tab.forwardStack.drop(1),
+                archiveContainerPath = if (next.contains("!/")) next.substringBefore("!/") else null,
+                archiveInternalPrefix = if (next.contains("!/")) next.substringAfter("!/") else "",
+                remoteServer = if (tab.remoteServer != null && next.startsWith("/")) tab.remoteServer else null,
+                cloudAccountId = nextAccount?.id,
+                cloudFolderId = if (nextAccount != null) nextCloud.nodeId else null,
+                cloudDisplayPath = if (nextAccount != null) nextCloud.displayPath else "/",
+                cloudBreadcrumbs = nextCrumbs
+            )
+        )
         loadPane(paneId)
+    }
+
+    private fun buildCloudBreadcrumbsFallback(
+        account: CloudAccount,
+        folderId: String,
+        displayPath: String
+    ): List<CloudBreadcrumbEntry> {
+        val norm = CloudOAuthHelper.normalizeDisplayPath(displayPath)
+        val root = CloudBreadcrumbEntry(account.provider.rootFolderId, account.provider.displayName, "/")
+        if (norm == "/" || folderId == account.provider.rootFolderId) return listOf(root)
+        return listOf(
+            root,
+            CloudBreadcrumbEntry(folderId, norm.substringAfterLast('/'), norm)
+        )
     }
 
     fun addTab(paneId: PaneId) {
         val flow = paneMutable(paneId)
-        val path = flow.value.activeTab.path.takeUnless { it.contains("!/") } ?: primaryRoot
+        val cur = flow.value.activeTab
+        val path = cur.path.takeUnless { it.contains("!/") || CloudOAuthHelper.isCloudUri(it) || cur.remoteServer != null } ?: primaryRoot
         flow.update { s -> val next = s.tabs + BrowserTab(path = path, title = folderTitle(path)); s.copy(tabs = next, activeTabIndex = next.lastIndex, selectedPaths = emptySet()) }
         loadPane(paneId)
     }
@@ -275,6 +502,11 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
             val s = settings.value
             val result = when {
                 tab.archiveContainerPath != null -> container.archiveManager.listVirtualDirectory(File(tab.archiveContainerPath), tab.archiveInternalPrefix, tab.archivePassword)
+                tab.cloudAccountId != null -> container.cloudManager.listDirectory(
+                    accountId = tab.cloudAccountId,
+                    folderId = tab.cloudFolderId.orEmpty(),
+                    displayPath = tab.cloudDisplayPath
+                ).map { list -> container.fileSystemRepository.sortItems(list, state.sortField, state.sortOrder) }
                 tab.remoteServer != null -> container.remoteFileClient.listDirectory(tab.remoteServer, tab.path)
                 else -> container.fileSystemRepository.listDirectory(tab.path, s.showHiddenFiles, state.sortField, state.sortOrder, fileTags.value, s.rootExplorerEnabled, s.shizukuEnabled)
             }
@@ -299,6 +531,36 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
             item.isArchiveEntry -> viewModelScope.launch {
                 container.archiveManager.extractSingleEntryToCache(File(item.archiveContainerPath ?: return@launch), item.archiveInternalPath ?: return@launch, container.appContext.cacheDir, tab.archivePassword)
                     .fold(onSuccess = { openViewer(container.fileSystemRepository.toFileItem(it, null)) }, onFailure = { showMessage("Archive preview failed: ${it.message}") })
+            }
+            CloudOAuthHelper.isCloudUri(item.path) && item.isDirectory -> {
+                val ref = CloudOAuthHelper.parseCloudUri(item.path) ?: return
+                val account = container.cloudManager.getAccount(ref.accountId) ?: run {
+                    showMessage("Cloud account disconnected")
+                    return
+                }
+                val baseCrumbs = tab.cloudBreadcrumbs.ifEmpty {
+                    listOf(CloudBreadcrumbEntry(account.provider.rootFolderId, account.provider.displayName, "/"))
+                }
+                val nextCrumbs = baseCrumbs + CloudBreadcrumbEntry(ref.nodeId, item.name, ref.displayPath)
+                openCloudFolderInPane(paneId, account, ref.nodeId, ref.displayPath, nextCrumbs)
+            }
+            CloudOAuthHelper.isCloudUri(item.path) -> viewModelScope.launch {
+                val ref = CloudOAuthHelper.parseCloudUri(item.path) ?: return@launch
+                showMessage("Downloading ${item.name} from cloud...")
+                val safeName = CloudOAuthHelper.sanitizeLocalFileName(item.name)
+                val previewDir = File(container.appContext.cacheDir, "cloud_preview")
+                val targetFile = File(previewDir, safeName)
+                container.cloudManager.downloadFile(ref.accountId, ref.nodeId, targetFile).fold(
+                    onSuccess = { downloaded ->
+                        val localItem = container.fileSystemRepository.toFileItem(downloaded, null).copy(name = item.name)
+                        if (localItem.category == FileCategory.APK) {
+                            requestApkInstall(localItem)
+                        } else {
+                            openViewer(localItem, siblingList = listOf(localItem))
+                        }
+                    },
+                    onFailure = { showMessage("Cloud download failed: ${it.message}") }
+                )
             }
             item.isRemote && item.isDirectory -> openRemoteServerInPane(tab.remoteServer ?: return, item.path)
             item.isRemote -> viewModelScope.launch {
@@ -366,37 +628,153 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         _pendingApkInstall.value = null
     }
 
-    fun acceptReceivedApkInstall(event: ReceivedApkEvent) {
+    private fun inspectNextReceivedApk() {
+        val next = _receivedApkQueue.value.firstOrNull()
+        if (next == null) {
+            _activeReceivedApkReview.value = null
+            return
+        }
+        val paired = next.senderDeviceId?.let { id -> pairedDevices.value.firstOrNull { it.id == id } }
+        val isPaired = paired != null
+        val isTrusted = paired?.trustForApkInstalls == true
+
+        _activeReceivedApkReview.value = ReceivedApkReviewState(
+            event = next,
+            isInspecting = true,
+            report = null,
+            isPairedSender = isPaired,
+            isSenderTrusted = isTrusted
+        )
+
+        viewModelScope.launch {
+            val report = container.apkSafetyInspector.inspect(next.file)
+            // Ensure this event is still the active head item
+            if (_activeReceivedApkReview.value?.event?.transferId != next.transferId) return@launch
+
+            if (report.isBlocked) {
+                container.wifiShareEngine.reportApkInstallStatus(
+                    next.transferId,
+                    ApkInstallStatus.FAILED,
+                    report.validationError ?: "Invalid package archive"
+                )
+                _activeReceivedApkReview.value = ReceivedApkReviewState(
+                    event = next,
+                    isInspecting = false,
+                    report = report,
+                    isPairedSender = isPaired,
+                    isSenderTrusted = isTrusted
+                )
+                return@launch
+            }
+
+            val validationStub = BundleValidationResult.Valid(
+                isSplitBundle = report.isSplitBundle,
+                apkEntries = emptyList(),
+                totalUncompressedBytes = report.fileSizeBytes,
+                baseApkEntryName = null
+            )
+            val requiresReview = ApkSafetyValidator.shouldRequireReviewScreen(
+                isTrustedPairedSender = isTrusted,
+                validation = validationStub,
+                assessment = report.signatureAssessment,
+                isMinSdkUnsupported = report.isMinSdkUnsupported
+            )
+
+            if (!requiresReview) {
+                showMessage("Trusted device ${next.senderName}: installing ${report.appName}")
+                acceptReceivedApkInstall(next, resolvedAppName = report.appName)
+            } else {
+                _activeReceivedApkReview.value = ReceivedApkReviewState(
+                    event = next,
+                    isInspecting = false,
+                    report = report,
+                    isPairedSender = isPaired,
+                    isSenderTrusted = isTrusted
+                )
+            }
+        }
+    }
+
+    fun setPairedSenderTrusted(deviceId: String, trusted: Boolean) {
+        container.wifiShareEngine.setPairedDeviceTrustForApkInstalls(deviceId, trusted)
+        _activeReceivedApkReview.update { cur ->
+            if (cur != null && cur.event.senderDeviceId == deviceId) {
+                cur.copy(isSenderTrusted = trusted)
+            } else cur
+        }
+        showMessage(
+            if (trusted) "Trusted phone enabled (signature changes will still ask)"
+            else "Trusted phone disabled — all installs will show review"
+        )
+    }
+
+    fun acceptReceivedApkInstall(event: ReceivedApkEvent, resolvedAppName: String? = null) {
+        val currentReport = _activeReceivedApkReview.value?.takeIf { it.event.transferId == event.transferId }?.report
+        if (currentReport?.isBlocked == true) {
+            declineReceivedApkInstall(event, alreadyReportedFailure = true)
+            return
+        }
         _receivedApkQueue.update { it.filterNot { q -> q.transferId == event.transferId } }
+        _activeReceivedApkReview.value = null
         if (!event.file.exists()) {
             container.wifiShareEngine.reportApkInstallStatus(
                 event.transferId,
                 ApkInstallStatus.FAILED,
-                "Received APK file missing on TV"
+                "Received APK file missing on device"
             )
             showMessage("Received APK missing: ${event.fileName}")
+            inspectNextReceivedApk()
             return
         }
+        val finalAppName = resolvedAppName?.takeIf { it.isNotBlank() }
+            ?: currentReport?.appName?.takeIf { it.isNotBlank() }
+            ?: event.fileName
         container.wifiShareEngine.reportApkInstallStatus(
             event.transferId,
             ApkInstallStatus.INSTALLING,
-            "Installing on TV..."
+            "Installing $finalAppName..."
         )
         val item = container.fileSystemRepository.toFileItem(event.file, null).copy(
             name = event.fileName,
             mimeType = "application/vnd.android.package-archive"
         )
-        requestApkInstall(item, transferId = event.transferId, appName = event.fileName)
+        awaitingReceivedInstallTransferId = event.transferId
+        requestApkInstall(item, transferId = event.transferId, appName = finalAppName)
     }
 
-    fun declineReceivedApkInstall(event: ReceivedApkEvent) {
+    fun onHostActivityResumed() {
+        if (awaitingReceivedInstallTransferId != null && _pendingApkInstall.value == null) {
+            awaitingReceivedInstallTransferId = null
+            if (_activeReceivedApkReview.value == null && _receivedApkQueue.value.isNotEmpty()) {
+                inspectNextReceivedApk()
+            }
+        }
+    }
+
+    fun onReceivedApkInstallLaunchFailed(transferId: String?) {
+        if (transferId != null && awaitingReceivedInstallTransferId == transferId) {
+            awaitingReceivedInstallTransferId = null
+            if (_activeReceivedApkReview.value == null && _receivedApkQueue.value.isNotEmpty()) {
+                inspectNextReceivedApk()
+            }
+        }
+    }
+
+    fun declineReceivedApkInstall(event: ReceivedApkEvent, alreadyReportedFailure: Boolean = false) {
+        val wasBlocked = _activeReceivedApkReview.value?.takeIf { it.event.transferId == event.transferId }?.report?.isBlocked == true
         _receivedApkQueue.update { it.filterNot { q -> q.transferId == event.transferId } }
-        container.wifiShareEngine.reportApkInstallStatus(
-            event.transferId,
-            ApkInstallStatus.USER_CANCELLED,
-            "User cancelled on TV"
-        )
-        showMessage("Skipped ${event.fileName}")
+        _activeReceivedApkReview.value = null
+        if (!alreadyReportedFailure && !wasBlocked) {
+            container.wifiShareEngine.reportApkInstallStatus(
+                event.transferId,
+                ApkInstallStatus.USER_CANCELLED,
+                "User cancelled on device"
+            )
+            showMessage("Skipped ${event.fileName}")
+        } else {
+            showMessage("Blocked invalid package: ${event.fileName}")
+        }
+        inspectNextReceivedApk()
     }
 
     fun sendAppsToTv(
@@ -675,49 +1053,80 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     fun clearSearch(paneId: PaneId) { paneMutable(paneId).update { it.copy(activeSearch = null, filterText = "") }; loadPane(paneId) }
     fun copyToClipboard(items: List<FileItem>, isCut: Boolean) { if (items.isNotEmpty()) { _clipboard.value = ClipboardState(items, isCut); showMessage("${if (isCut) "Cut" else "Copied"} ${items.size} item(s)") } }
     fun pasteIntoPane(paneId: PaneId) {
-        val clip = _clipboard.value ?: return; val dest = paneMutable(paneId).value.activeTab.path
-        if (dest.startsWith("content://") || dest.contains("!/")) { showMessage("Direct paste requires a local folder"); return }
-        FileOperationService.startTransfer(container.appContext, clip.items.map(FileItem::path), dest, clip.isCut)
-        if (clip.isCut) _clipboard.value = null; clearSelection(PaneId.LEFT); clearSelection(PaneId.RIGHT)
+        val clip = _clipboard.value ?: return
+        val destTab = paneMutable(paneId).value.activeTab
+        val dest = destTab.path
+        if (dest.startsWith("content://") || dest.contains("!/") || destTab.remoteServer != null) {
+            showMessage("Direct paste requires a local or cloud folder")
+            return
+        }
+        FileOperationService.startItemTransfer(container.appContext, clip.items, dest, clip.isCut)
+        if (clip.isCut) _clipboard.value = null
+        clearSelection(PaneId.LEFT); clearSelection(PaneId.RIGHT)
     }
     fun copyOrMoveSelectedToOtherPane(sourcePane: PaneId, isMove: Boolean) {
-        val sel = paneMutable(sourcePane).value.selectedItems; if (sel.isEmpty()) { showMessage("Select files first"); return }
-        transferPathsToPath(sel.map(FileItem::path), paneMutable(otherPane(sourcePane)).value.activeTab.path, isMove); clearSelection(sourcePane)
+        val sel = paneMutable(sourcePane).value.selectedItems
+        if (sel.isEmpty()) { showMessage("Select files first"); return }
+        val targetTab = paneMutable(otherPane(sourcePane)).value.activeTab
+        val targetPath = targetTab.path
+        if (targetPath.startsWith("content://") || targetPath.contains("!/") || targetTab.remoteServer != null) {
+            showMessage("Target pane must be a local or cloud folder")
+            return
+        }
+        FileOperationService.startItemTransfer(container.appContext, sel, targetPath, isMove)
+        clearSelection(sourcePane)
     }
     fun transferPathsToPath(sourcePaths: List<String>, targetDirPath: String, isMove: Boolean) {
-        if (sourcePaths.isEmpty() || targetDirPath.startsWith("content://") || targetDirPath.contains("!/")) { showMessage("Target pane must be a local folder"); return }
+        if (sourcePaths.isEmpty() || targetDirPath.startsWith("content://") || targetDirPath.contains("!/")) {
+            showMessage("Target pane must be a local or cloud folder")
+            return
+        }
         FileOperationService.startTransfer(container.appContext, sourcePaths, targetDirPath, isMove)
     }
     fun createFolder(paneId: PaneId, name: String) {
         val tab = paneMutable(paneId).value.activeTab
         viewModelScope.launch {
-            if (tab.remoteServer != null) {
-                container.remoteFileClient.createDirectory(tab.remoteServer, tab.path, name).fold(
-                    { loadPane(paneId); showMessage("Created remote folder") },
-                    { showMessage("Error: ${it.message}") }
-                )
-            } else {
-                container.fileSystemRepository.createFolder(tab.path, name, settings.value.rootExplorerEnabled, settings.value.shizukuEnabled).fold(
-                    { created ->
-                        loadPane(paneId)
-                        val isUndoableLocal = !tab.path.startsWith("content://") && !container.shizukuFileHelper.isRestrictedAndroidPath(created.path)
-                        if (isUndoableLocal) {
-                            container.undoManager.record(
-                                UndoableOperation.Create(created.path, isDirectory = true, expectedSize = 0L, expectedModifiedMs = created.lastModified)
-                            )
-                            showUndoSnackbar("Created folder ${created.name}")
-                        } else {
-                            showMessage("Created folder ${created.name}")
-                        }
-                    },
-                    { showMessage("Error: ${it.message}") }
-                )
+            when {
+                tab.cloudAccountId != null -> {
+                    container.cloudManager.createFolder(tab.cloudAccountId, tab.cloudFolderId.orEmpty(), name).fold(
+                        { loadPane(paneId); showMessage("Created cloud folder ${it.name}") },
+                        { showMessage("Cloud error: ${it.message}") }
+                    )
+                }
+                tab.remoteServer != null -> {
+                    container.remoteFileClient.createDirectory(tab.remoteServer, tab.path, name).fold(
+                        { loadPane(paneId); showMessage("Created remote folder") },
+                        { showMessage("Error: ${it.message}") }
+                    )
+                }
+                else -> {
+                    container.fileSystemRepository.createFolder(tab.path, name, settings.value.rootExplorerEnabled, settings.value.shizukuEnabled).fold(
+                        { created ->
+                            loadPane(paneId)
+                            val isUndoableLocal = !tab.path.startsWith("content://") && !container.shizukuFileHelper.isRestrictedAndroidPath(created.path)
+                            if (isUndoableLocal) {
+                                container.undoManager.record(
+                                    UndoableOperation.Create(created.path, isDirectory = true, expectedSize = 0L, expectedModifiedMs = created.lastModified)
+                                )
+                                showUndoSnackbar("Created folder ${created.name}")
+                            } else {
+                                showMessage("Created folder ${created.name}")
+                            }
+                        },
+                        { showMessage("Error: ${it.message}") }
+                    )
+                }
             }
         }
     }
 
     fun createFile(paneId: PaneId, name: String) {
-        val parentPath = paneMutable(paneId).value.activeTab.path
+        val tab = paneMutable(paneId).value.activeTab
+        if (tab.cloudAccountId != null) {
+            showMessage("Upload a file or create a folder inside cloud storage")
+            return
+        }
+        val parentPath = tab.path
         viewModelScope.launch {
             container.fileSystemRepository.createFile(parentPath, name, shizukuEnabled = settings.value.shizukuEnabled).fold(
                 { created ->
@@ -739,6 +1148,18 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
 
     fun renameItem(paneId: PaneId, item: FileItem, newName: String) {
         viewModelScope.launch {
+            if (CloudOAuthHelper.isCloudUri(item.path)) {
+                val ref = CloudOAuthHelper.parseCloudUri(item.path)
+                if (ref == null) {
+                    showMessage("Invalid cloud item")
+                    return@launch
+                }
+                container.cloudManager.renameItem(ref.accountId, ref.nodeId, newName).fold(
+                    { renamed -> loadPane(paneId); showMessage("Renamed to ${renamed.name}") },
+                    { showMessage("Cloud rename failed: ${it.message}") }
+                )
+                return@launch
+            }
             container.fileSystemRepository.renameItem(item, newName, settings.value.rootExplorerEnabled, settings.value.shizukuEnabled).fold(
                 { renamed ->
                     loadPane(paneId)
@@ -806,24 +1227,45 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     fun deleteItems(paneId: PaneId, items: List<FileItem>, forcePermanent: Boolean = false) {
         val tab = paneMutable(paneId).value.activeTab
         viewModelScope.launch {
-            if (tab.remoteServer != null) {
-                var ok = 0; items.forEach { if (container.remoteFileClient.delete(tab.remoteServer, it.path, it.isDirectory).isSuccess) ok++ }
-                clearSelection(paneId); loadPane(paneId); showMessage("Deleted $ok remote item(s)")
-            } else {
-                val useBin = settings.value.useRecycleBin && !forcePermanent
-                container.fileSystemRepository.deleteItemsDetailed(items, useBin, settings.value.rootExplorerEnabled, settings.value.shizukuEnabled).fold(
-                    { outcome ->
-                        clearSelection(paneId)
-                        refreshAllPanes()
-                        if (outcome.recycledItems.isNotEmpty()) {
-                            container.undoManager.record(UndoableOperation.RecycleDelete(outcome.recycledItems))
-                            showUndoSnackbar("Moved ${outcome.totalDeleted} item(s) to Recycle Bin")
-                        } else {
-                            showMessage("Permanently deleted ${outcome.totalDeleted} item(s)")
-                        }
-                    },
-                    { showMessage("Delete failed: ${it.message}") }
-                )
+            when {
+                tab.cloudAccountId != null -> {
+                    var ok = 0
+                    var lastErr: String? = null
+                    items.forEach { item ->
+                        val ref = CloudOAuthHelper.parseCloudUri(item.path) ?: return@forEach
+                        container.cloudManager.deleteItem(ref.accountId, ref.nodeId).fold(
+                            onSuccess = { ok++ },
+                            onFailure = { lastErr = it.message }
+                        )
+                    }
+                    clearSelection(paneId)
+                    loadPane(paneId)
+                    if (ok > 0) {
+                        showMessage("Removed $ok cloud item(s)")
+                    } else {
+                        showMessage("Cloud delete failed: ${lastErr ?: "Unknown error"}")
+                    }
+                }
+                tab.remoteServer != null -> {
+                    var ok = 0; items.forEach { if (container.remoteFileClient.delete(tab.remoteServer, it.path, it.isDirectory).isSuccess) ok++ }
+                    clearSelection(paneId); loadPane(paneId); showMessage("Deleted $ok remote item(s)")
+                }
+                else -> {
+                    val useBin = settings.value.useRecycleBin && !forcePermanent
+                    container.fileSystemRepository.deleteItemsDetailed(items, useBin, settings.value.rootExplorerEnabled, settings.value.shizukuEnabled).fold(
+                        { outcome ->
+                            clearSelection(paneId)
+                            refreshAllPanes()
+                            if (outcome.recycledItems.isNotEmpty()) {
+                                container.undoManager.record(UndoableOperation.RecycleDelete(outcome.recycledItems))
+                                showUndoSnackbar("Moved ${outcome.totalDeleted} item(s) to Recycle Bin")
+                            } else {
+                                showMessage("Permanently deleted ${outcome.totalDeleted} item(s)")
+                            }
+                        },
+                        { showMessage("Delete failed: ${it.message}") }
+                    )
+                }
             }
         }
     }
@@ -1138,6 +1580,7 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     override fun onCleared() {
         super.onCleared()
         FileOperationService.onTransferCompletedCallback = null
+        FileOperationService.onCloudTransferFinishedCallback = null
     }
 
     private fun replaceActiveTab(paneId: PaneId, updatedTab: BrowserTab) {
@@ -1147,7 +1590,20 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         viewModelScope.launch { container.settingsRepository.updateSettings { s -> if (paneId == PaneId.LEFT) s.copy(lastLeftPanePath = path) else s.copy(lastRightPanePath = path) } }
     }
     private fun folderTitle(path: String): String = when {
-        path == primaryRoot -> "Internal"; path == "/" -> "Root"; path.startsWith("content://") -> "External"
+        CloudOAuthHelper.isCloudUri(path) -> {
+            val ref = CloudOAuthHelper.parseCloudUri(path)
+            val acc = ref?.let { container.cloudManager.getAccount(it.accountId) }
+            val leaf = ref?.displayPath?.trimEnd('/')?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            when {
+                acc != null && leaf != null -> "${acc.provider.displayName}: $leaf"
+                acc != null -> acc.provider.displayName
+                leaf != null -> leaf
+                else -> "Cloud"
+            }
+        }
+        path == primaryRoot -> "Internal"
+        path == "/" -> "Root"
+        path.startsWith("content://") -> "External"
         else -> path.trimEnd('/').substringAfterLast('/').ifBlank { "Storage" }
     }
 

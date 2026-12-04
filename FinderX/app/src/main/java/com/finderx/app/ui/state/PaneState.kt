@@ -1,5 +1,6 @@
 package com.finderx.app.ui.state
 
+import com.finderx.app.data.model.CloudBreadcrumbEntry
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.SavedServer
 import com.finderx.app.data.model.SearchQuery
@@ -7,6 +8,8 @@ import com.finderx.app.data.model.SortField
 import com.finderx.app.data.model.SortOrder
 import com.finderx.app.data.model.TagColor
 import com.finderx.app.data.model.ViewMode
+import com.finderx.app.data.network.ReceivedApkEvent
+import com.finderx.app.data.tools.ApkSafetyReport
 import java.util.UUID
 
 enum class PaneId { LEFT, RIGHT }
@@ -19,11 +22,21 @@ enum class AppSection(val label: String) {
 
 data class BrowserTab(
     val id: String = UUID.randomUUID().toString(),
-    val path: String, val title: String,
-    val backStack: List<String> = emptyList(), val forwardStack: List<String> = emptyList(),
-    val archiveContainerPath: String? = null, val archiveInternalPrefix: String = "",
-    val archivePassword: String? = null, val remoteServer: SavedServer? = null
-)
+    val path: String,
+    val title: String,
+    val backStack: List<String> = emptyList(),
+    val forwardStack: List<String> = emptyList(),
+    val archiveContainerPath: String? = null,
+    val archiveInternalPrefix: String = "",
+    val archivePassword: String? = null,
+    val remoteServer: SavedServer? = null,
+    val cloudAccountId: String? = null,
+    val cloudFolderId: String? = null,
+    val cloudDisplayPath: String = "/",
+    val cloudBreadcrumbs: List<CloudBreadcrumbEntry> = emptyList()
+) {
+    val isCloud: Boolean get() = cloudAccountId != null
+}
 
 data class PaneState(
     val paneId: PaneId, val tabs: List<BrowserTab>, val activeTabIndex: Int = 0,
@@ -64,4 +77,12 @@ data class PendingApkInstallRequest(
     val item: FileItem,
     val transferId: String? = null,
     val appName: String = item.name
+)
+
+data class ReceivedApkReviewState(
+    val event: ReceivedApkEvent,
+    val isInspecting: Boolean = true,
+    val report: ApkSafetyReport? = null,
+    val isPairedSender: Boolean = false,
+    val isSenderTrusted: Boolean = false
 )

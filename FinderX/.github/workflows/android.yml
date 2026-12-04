@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Debug & Release APKs
+    name: Test & Build Debug & Release APKs
     runs-on: ubuntu-latest
 
     steps:
@@ -40,6 +40,84 @@ jobs:
           fi
           chmod +x gradlew
 
+      - name: Run Unit Tests (JVM)
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest --console=plain 2>&1 | tee /tmp/unit-tests.log
+
+      - name: Publish Unit Test Summary
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PYEOF'
+          import glob, os, xml.etree.ElementTree as ET
+
+          xml_files = sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml"))
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          lines = ["## FinderX Unit Test Report", ""]
+
+          if not xml_files:
+              lines.append("_No JUnit XML test reports were generated._")
+          else:
+              total_tests = total_fail = total_err = total_skip = 0
+              total_time = 0.0
+              rows = []
+              failure_details = []
+              for path in xml_files:
+                  root = ET.parse(path).getroot()
+                  suite = root.attrib.get("name", os.path.basename(path)).split(".")[-1]
+                  tests = int(root.attrib.get("tests", "0"))
+                  fails = int(root.attrib.get("failures", "0"))
+                  errs = int(root.attrib.get("errors", "0"))
+                  skips = int(root.attrib.get("skipped", "0"))
+                  elapsed = float(root.attrib.get("time", "0.0"))
+                  passed = tests - fails - errs - skips
+                  total_tests += tests
+                  total_fail += fails
+                  total_err += errs
+                  total_skip += skips
+                  total_time += elapsed
+                  status = "PASS" if (fails == 0 and errs == 0) else "FAIL"
+                  rows.append(f"| `{suite}` | {status} | {passed} | {fails + errs} | {skips} | {elapsed:.2f}s |")
+                  for tc in root.findall("testcase"):
+                      for bad in list(tc.findall("failure")) + list(tc.findall("error")):
+                          cname = tc.attrib.get("classname", suite).split(".")[-1]
+                          tname = tc.attrib.get("name", "unknown")
+                          msg = (bad.attrib.get("message") or (bad.text or "").strip().splitlines()[0] if (bad.attrib.get("message") or bad.text) else "Test failed")
+                          failure_details.append(f"- `{cname}.{tname}`: {msg}")
+                          print(f"::error::Unit test failed: {cname}.{tname} — {msg}")
+
+              total_passed = total_tests - total_fail - total_err - total_skip
+              lines.append(
+                  f"**Total:** {total_tests} tests • **Passed:** {total_passed} • **Failed:** {total_fail + total_err} • **Skipped:** {total_skip} • **Time:** {total_time:.2f}s"
+              )
+              lines.append("")
+              lines.append("| Test Suite | Status | Passed | Failed | Skipped | Time |")
+              lines.append("|---|---:|---:|---:|---:|---:|")
+              lines.extend(rows)
+              if failure_details:
+                  lines.append("")
+                  lines.append("### Failing Test Cases")
+                  lines.extend(failure_details)
+
+          output = "\n".join(lines) + "\n"
+          print(output)
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as fh:
+                  fh.write(output)
+          PYEOF
+
+      - name: Upload Unit Test Reports
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: FinderX-Unit-Test-Reports
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
+
       - name: Decode Release Keystore (with debug fallback)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -57,6 +135,10 @@ jobs:
 
       - name: Assemble Debug APK
         shell: bash
+        env:
+          GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
+          DROPBOX_CLIENT_ID: ${{ secrets.DROPBOX_CLIENT_ID }}
+          ONEDRIVE_CLIENT_ID: ${{ secrets.ONEDRIVE_CLIENT_ID }}
         run: |
           set -o pipefail
           ./gradlew assembleDebug --console=plain 2>&1 | tee /tmp/debug-build.log
@@ -67,6 +149,9 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
+          DROPBOX_CLIENT_ID: ${{ secrets.DROPBOX_CLIENT_ID }}
+          ONEDRIVE_CLIENT_ID: ${{ secrets.ONEDRIVE_CLIENT_ID }}
         run: |
           set -o pipefail
           ./gradlew assembleRelease --console=plain 2>&1 | tee /tmp/release-build.log
@@ -77,7 +162,7 @@ jobs:
         run: |
           {
             echo "## FinderX Android Build Failure Diagnostics"
-            for log in /tmp/debug-build.log /tmp/release-build.log; do
+            for log in /tmp/unit-tests.log /tmp/debug-build.log /tmp/release-build.log; do
               if [ -f "$log" ]; then
                 echo ""
                 echo "### Extracted Errors from $(basename "$log")"
@@ -99,7 +184,7 @@ jobs:
               echo '```'
             fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
-          for log in /tmp/debug-build.log /tmp/release-build.log; do
+          for log in /tmp/unit-tests.log /tmp/debug-build.log /tmp/release-build.log; do
             if [ -f "$log" ]; then
               grep -E '^(e: |ERROR:|Missing class)' "$log" | head -n 10 | while IFS= read -r line; do
                 echo "::error::$line"

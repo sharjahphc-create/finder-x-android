@@ -29,8 +29,3 @@ data class VaultEntry(
     val id: String, val originalName: String, val originalSize: Long,
     val mimeType: String, val addedAtMs: Long, val encryptedFilePath: String
 )
-
-data class CloudProviderStub(
-    val id: String, val name: String, val description: String,
-    val status: String = "Optional connector stub — connect your own OAuth client to enable"
-)

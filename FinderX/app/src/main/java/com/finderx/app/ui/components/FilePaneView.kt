@@ -94,6 +94,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.finderx.app.data.cloud.CloudOAuthHelper
+import com.finderx.app.data.model.CloudBreadcrumbEntry
 import com.finderx.app.data.model.FileCategory
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.TagColor
@@ -313,6 +315,8 @@ fun FilePaneView(
                 currentPath = pane.activeTab.path,
                 isArchive = pane.activeTab.archiveContainerPath != null,
                 isRemote = pane.activeTab.remoteServer != null,
+                cloudAccountId = pane.activeTab.cloudAccountId,
+                cloudBreadcrumbs = pane.activeTab.cloudBreadcrumbs,
                 isTv = isTv,
                 onNavigatePath = { onActivate(); onNavigatePath(it) }
             )
@@ -446,7 +450,7 @@ fun FilePaneView(
                             Text("This folder is empty", style = MaterialTheme.typography.bodyMedium, color = finderColors.secondaryText)
                         }
                     }
-                    pane.viewMode == ViewMode.COLUMNS && !pane.activeTab.path.startsWith("content://") && pane.activeTab.remoteServer == null && pane.activeTab.archiveContainerPath == null -> {
+                    pane.viewMode == ViewMode.COLUMNS && !pane.activeTab.path.startsWith("content://") && pane.activeTab.remoteServer == null && !pane.activeTab.isCloud && pane.activeTab.archiveContainerPath == null -> {
                         MillerColumnsView(
                             rootPath = pane.activeTab.path,
                             listDirectory = onListDirectorySync,
@@ -582,12 +586,18 @@ private fun BreadcrumbBar(
     currentPath: String,
     isArchive: Boolean,
     isRemote: Boolean,
+    cloudAccountId: String?,
+    cloudBreadcrumbs: List<CloudBreadcrumbEntry>,
     isTv: Boolean,
     onNavigatePath: (String) -> Unit
 ) {
     val finderColors = LocalFinderColors.current
-    val segments = remember(currentPath) {
-        if (currentPath.startsWith("content://") || isArchive || isRemote) {
+    val segments = remember(currentPath, cloudAccountId, cloudBreadcrumbs) {
+        if (cloudAccountId != null && cloudBreadcrumbs.isNotEmpty()) {
+            cloudBreadcrumbs.map { entry ->
+                CloudOAuthHelper.buildCloudUri(cloudAccountId, entry.folderId, entry.displayPath) to entry.label
+            }
+        } else if (currentPath.startsWith("content://") || isArchive || isRemote || cloudAccountId != null) {
             listOf(currentPath to currentPath.substringAfterLast('/').ifBlank { currentPath })
         } else {
             val parts = currentPath.split("/").filter { it.isNotBlank() }
@@ -612,7 +622,7 @@ private fun BreadcrumbBar(
     ) {
         segments.forEachIndexed { idx, (fullPath, label) ->
             val isLast = idx == segments.lastIndex
-            val clickableEnabled = !isLast && !isArchive && !isRemote
+            val clickableEnabled = !isLast && !isArchive && (cloudAccountId != null || !isRemote)
             val segShape = RoundedCornerShape(6.dp)
             Text(
                 text = label,
@@ -736,10 +746,16 @@ private fun FileListRow(
                     Box(modifier = Modifier.size(8.dp.tvScaled(isTv)).clip(CircleShape).background(Color(tag.colorHex)))
                 }
             }
+            val dateLabel = if (item.lastModified > 0L) dateFmt.format(Date(item.lastModified)) else ""
             val meta = if (item.isDirectory) {
-                "${item.childCount} items • ${dateFmt.format(Date(item.lastModified))}"
+                when {
+                    item.isRemote && dateLabel.isNotEmpty() -> "Folder • $dateLabel"
+                    item.isRemote -> "Folder"
+                    dateLabel.isNotEmpty() -> "${item.childCount} items • $dateLabel"
+                    else -> "${item.childCount} items"
+                }
             } else {
-                "${formatFileSize(item.size)} • ${dateFmt.format(Date(item.lastModified))}"
+                if (dateLabel.isNotEmpty()) "${formatFileSize(item.size)} • $dateLabel" else formatFileSize(item.size)
             }
             Text(meta, style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText, maxLines = 1)
         }

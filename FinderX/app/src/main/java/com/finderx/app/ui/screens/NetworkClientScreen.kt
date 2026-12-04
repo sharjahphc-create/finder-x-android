@@ -15,14 +15,18 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.CloudDone
+import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -46,9 +50,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.finderx.app.data.model.CloudProviderStub
+import com.finderx.app.data.model.CloudAccount
+import com.finderx.app.data.model.CloudProviderType
 import com.finderx.app.data.model.NetworkProtocol
 import com.finderx.app.data.model.SavedServer
+import com.finderx.app.data.model.formatFileSize
 import com.finderx.app.data.network.RemoteFileClient
 import com.finderx.app.data.preferences.SecureCredentialStore
 import com.finderx.app.ui.theme.LocalFinderColors
@@ -62,8 +68,12 @@ import java.util.UUID
 fun NetworkClientScreen(
     credentialStore: SecureCredentialStore,
     remoteClient: RemoteFileClient,
-    cloudStubs: List<CloudProviderStub>,
+    configuredCloudProviders: List<CloudProviderType>,
+    cloudAccounts: List<CloudAccount>,
     onConnectServer: (SavedServer) -> Unit,
+    onConnectCloudProvider: (CloudProviderType) -> Unit,
+    onBrowseCloudAccount: (CloudAccount) -> Unit,
+    onDisconnectCloudAccount: (CloudAccount) -> Unit,
     onMessage: (String) -> Unit
 ) {
     val finderColors = LocalFinderColors.current
@@ -80,7 +90,7 @@ fun NetworkClientScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text("Network Connections", style = MaterialTheme.typography.headlineMedium)
                 Text("FTP, FTPS, SFTP, SMB/CIFS & WebDAV • Credentials encrypted", style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText)
             }
@@ -98,7 +108,7 @@ fun NetworkClientScreen(
                 Column(modifier = Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Icon(Icons.Outlined.Dns, null, tint = MaterialTheme.colorScheme.primary)
                     Text("No saved network servers", style = MaterialTheme.typography.titleMedium)
-                    Text("Add an FTP, SFTP, Windows SMB share, or WebDAV server to browse it like a local folder.", style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText)
+                    Text("Add an FTP, SFTP, Windows SMB share, or WebDAV server (including Nextcloud / ownCloud) to browse it like a local folder.", style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText)
                 }
             }
         } else {
@@ -141,17 +151,102 @@ fun NetworkClientScreen(
             }
         }
 
-        Spacer(Modifier.height(4.dp))
-        Text("Cloud Storage Connectors", style = MaterialTheme.typography.titleMedium)
-        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface) {
-            Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                cloudStubs.forEachIndexed { idx, stub ->
-                    Column(modifier = Modifier.fillMaxWidth().padding(4.dp)) {
-                        Text(stub.name, fontWeight = FontWeight.SemiBold)
-                        Text(stub.description, style = MaterialTheme.typography.bodySmall)
-                        Text(stub.status, style = MaterialTheme.typography.labelSmall, color = finderColors.secondaryText)
+        // Cloud Storage section: only shows connected accounts & providers whose BuildConfig OAuth client ID is configured
+        if (cloudAccounts.isNotEmpty() || configuredCloudProviders.isNotEmpty()) {
+            Spacer(Modifier.height(4.dp))
+            Text("Cloud Storage", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "OAuth 2.0 PKCE sign-in • Refresh tokens stored encrypted on device",
+                style = MaterialTheme.typography.bodySmall,
+                color = finderColors.secondaryText
+            )
+
+            cloudAccounts.forEach { account ->
+                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(Icons.Outlined.CloudDone, null, tint = MaterialTheme.colorScheme.primary)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(account.provider.displayName, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    account.email.ifBlank { account.displayName },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = finderColors.secondaryText
+                                )
+                            }
+                            Button(
+                                onClick = { onBrowseCloudAccount(account) },
+                                modifier = Modifier.tvFocusRing(btnShape, area = TvFocusArea.CONTENT, focusKey = "cloud_browse_${account.id}")
+                            ) { Text("Browse") }
+                            IconButton(
+                                onClick = { onDisconnectCloudAccount(account) },
+                                modifier = Modifier.tvFocusRing(btnShape, area = TvFocusArea.CONTENT, focusKey = "cloud_disconnect_${account.id}")
+                            ) {
+                                Icon(Icons.Outlined.LinkOff, "Disconnect", tint = Color(0xFFFF3B30))
+                            }
+                        }
+                        if (account.usedBytes >= 0L && account.totalBytes > 0L) {
+                            val ratio = (account.usedBytes.toFloat() / account.totalBytes.toFloat()).coerceIn(0f, 1f)
+                            LinearProgressIndicator(
+                                progress = { ratio },
+                                modifier = Modifier.fillMaxWidth().height(5.dp)
+                            )
+                            Text(
+                                "${formatFileSize(account.usedBytes)} used of ${formatFileSize(account.totalBytes)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = finderColors.secondaryText
+                            )
+                        }
                     }
-                    if (idx < cloudStubs.lastIndex) HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
+                }
+            }
+
+            if (configuredCloudProviders.isNotEmpty()) {
+                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        configuredCloudProviders.forEachIndexed { idx, provider ->
+                            val hasAccount = cloudAccounts.any { it.provider == provider }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(Icons.Outlined.CloudQueue, null, tint = MaterialTheme.colorScheme.primary)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(provider.displayName, fontWeight = FontWeight.SemiBold)
+                                    Text(provider.description, style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText)
+                                }
+                                OutlinedButton(
+                                    onClick = { onConnectCloudProvider(provider) },
+                                    modifier = Modifier.tvFocusRing(btnShape, area = TvFocusArea.CONTENT, focusKey = "cloud_connect_${provider.id}")
+                                ) {
+                                    Text(if (hasAccount) "Add Account" else "Connect")
+                                }
+                            }
+                            if (idx < configuredCloudProviders.lastIndex) {
+                                HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            Spacer(Modifier.height(4.dp))
+            Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface) {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Optional Cloud Providers", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "Google Drive, Dropbox, and OneDrive connectors are hidden in builds without OAuth client IDs. To enable them in your own build, configure GOOGLE_DRIVE_CLIENT_ID, DROPBOX_CLIENT_ID, or ONEDRIVE_CLIENT_ID as described in README.md. For Nextcloud or ownCloud, use WebDAV above.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = finderColors.secondaryText
+                    )
                 }
             }
         }

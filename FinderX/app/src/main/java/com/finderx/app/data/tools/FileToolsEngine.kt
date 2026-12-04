@@ -7,7 +7,6 @@ import android.os.Environment
 import com.finderx.app.data.model.BatchRenamePreview
 import com.finderx.app.data.model.BatchRenameRule
 import com.finderx.app.data.model.CaseTransform
-import com.finderx.app.data.model.CloudProviderStub
 import com.finderx.app.data.model.DuplicateGroup
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.JunkItem
@@ -126,13 +125,6 @@ class FileToolsEngine(private val context: Context) {
             for (x in 0 until sizePx) for (y in 0 until sizePx) setPixel(x, y, if (m[x, y]) Color.BLACK else Color.WHITE)
         }
     }.getOrNull()
-
-    fun getCloudProviderStubs(): List<CloudProviderStub> = listOf(
-        CloudProviderStub("gdrive", "Google Drive", "Browse and sync Drive folders via OAuth 2.0"),
-        CloudProviderStub("dropbox", "Dropbox", "Access Dropbox files directly in FinderX panes"),
-        CloudProviderStub("onedrive", "OneDrive", "Connect Microsoft Graph cloud storage"),
-        CloudProviderStub("nextcloud", "Nextcloud / ownCloud", "Use built-in WebDAV client right now for full access!")
-    )
 
     private fun sha256(file: File): String {
         val d = MessageDigest.getInstance("SHA-256"); val buf = ByteArray(64 * 1024)

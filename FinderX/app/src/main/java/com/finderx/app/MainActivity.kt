@@ -17,6 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -26,7 +27,9 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.lifecycleScope
+import com.finderx.app.data.cloud.CloudOAuthHelper
 import com.finderx.app.data.model.ApkInstallStatus
+import com.finderx.app.data.model.CloudProviderType
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.ui.components.PermissionOnboardingScreen
 import com.finderx.app.ui.screens.MainFinderScreen
@@ -96,6 +99,7 @@ class MainActivity : AppCompatActivity() {
                 ApkInstallStatus.FAILED,
                 "Install unknown apps permission denied on TV"
             )
+            viewModel.onReceivedApkInstallLaunchFailed(pending.transferId)
         } else if (allowed) {
             viewModel.showMessage("Installing apps is now allowed")
         }
@@ -159,7 +163,8 @@ class MainActivity : AppCompatActivity() {
                         onRequestAllFilesAccess = { requestStorageAccess() },
                         canInstallApps = canInstallApps,
                         onInstallApk = { req -> installApkItem(req) },
-                        onRequestInstallAppsPermission = { requestInstallAppsPermission() }
+                        onRequestInstallAppsPermission = { requestInstallAppsPermission() },
+                        onConnectCloudProvider = { provider -> launchCloudOAuth(provider) }
                     )
                 }
             }
@@ -175,6 +180,7 @@ class MainActivity : AppCompatActivity() {
             hasStorageAccess = granted
             if (granted) viewModel.refreshAllPanes()
         }
+        viewModel.onHostActivityResumed()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -215,8 +221,13 @@ class MainActivity : AppCompatActivity() {
 
         when (intent.action) {
             Intent.ACTION_VIEW, Intent.ACTION_EDIT -> {
-                val mime = intent.type.orEmpty()
                 val dataUri = intent.data
+                if (dataUri != null && dataUri.scheme.equals(CloudOAuthHelper.OAUTH_CALLBACK_SCHEME, ignoreCase = true)) {
+                    onboardingBypassed = true
+                    viewModel.handleCloudOAuthRedirect(dataUri.toString())
+                    return
+                }
+                val mime = intent.type.orEmpty()
                 if (mime == "resource/folder" || mime == "vnd.android.document/directory") {
                     val dirPath = dataUri?.takeIf { it.scheme == "file" }?.path
                         ?: intent.getStringExtra("org.openintents.extra.ABSOLUTE_PATH")
@@ -485,6 +496,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun launchCloudOAuth(provider: CloudProviderType) {
+        viewModel.beginCloudSignIn(provider).fold(
+            onSuccess = { authUrl ->
+                val uri = Uri.parse(authUrl)
+                val launchedCustomTab = runCatching {
+                    CustomTabsIntent.Builder()
+                        .setShowTitle(true)
+                        .build()
+                        .launchUrl(this, uri)
+                }.isSuccess
+                if (!launchedCustomTab) {
+                    runCatching {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    }.onFailure {
+                        viewModel.showMessage("No browser found to complete ${provider.displayName} sign-in")
+                    }
+                }
+            },
+            onFailure = { err ->
+                viewModel.showMessage(err.message ?: "Unable to start ${provider.displayName} sign-in")
+            }
+        )
+    }
+
     private fun installApkItem(request: PendingApkInstallRequest) {
         val item = request.item
         val transferId = request.transferId
@@ -493,6 +528,7 @@ class MainActivity : AppCompatActivity() {
         if (!file.exists()) {
             if (!transferId.isNullOrBlank()) {
                 appContainer.wifiShareEngine.reportApkInstallStatus(transferId, ApkInstallStatus.FAILED, "APK file not found")
+                viewModel.onReceivedApkInstallLaunchFailed(transferId)
             }
             viewModel.showMessage("APK file not found: ${item.name}")
             return
@@ -514,6 +550,7 @@ class MainActivity : AppCompatActivity() {
                     onFailure = { err ->
                         if (!transferId.isNullOrBlank()) {
                             appContainer.wifiShareEngine.reportApkInstallStatus(transferId, ApkInstallStatus.FAILED, err.message ?: "Split install failed")
+                            viewModel.onReceivedApkInstallLaunchFailed(transferId)
                         }
                         viewModel.showMessage("Split install failed: ${err.message}")
                     }
@@ -526,6 +563,7 @@ class MainActivity : AppCompatActivity() {
                     onSuccess = { msg -> viewModel.showMessage(msg) },
                     onFailure = { err ->
                         appContainer.wifiShareEngine.reportApkInstallStatus(transferId, ApkInstallStatus.FAILED, err.message ?: "Install failed")
+                        viewModel.onReceivedApkInstallLaunchFailed(transferId)
                         viewModel.showMessage("Unable to install APK: ${err.message}")
                     }
                 )

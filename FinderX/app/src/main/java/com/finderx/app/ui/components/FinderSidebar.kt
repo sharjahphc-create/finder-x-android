@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.finderx.app.data.model.BookmarkItem
+import com.finderx.app.data.model.CloudAccount
 import com.finderx.app.data.model.SavedServer
 import com.finderx.app.data.model.StorageVolumeInfo
 import com.finderx.app.data.model.TagColor
@@ -69,11 +70,12 @@ import com.finderx.app.ui.tv.tvScaled
 
 @Composable
 fun FinderSidebar(
-    currentSection: AppSection, activePath: String, activeTag: TagColor?,
-    bookmarks: List<BookmarkItem>, volumes: List<StorageVolumeInfo>, savedServers: List<SavedServer>,
+    currentSection: AppSection, activePath: String, activeCloudAccountId: String?, activeTag: TagColor?,
+    bookmarks: List<BookmarkItem>, volumes: List<StorageVolumeInfo>,
+    savedServers: List<SavedServer>, cloudAccounts: List<CloudAccount>,
     onSelectSection: (AppSection) -> Unit, onNavigatePath: (String) -> Unit,
-    onSelectServer: (SavedServer) -> Unit, onSelectTag: (TagColor) -> Unit,
-    onMountSaf: () -> Unit, modifier: Modifier = Modifier
+    onSelectServer: (SavedServer) -> Unit, onSelectCloudAccount: (CloudAccount) -> Unit,
+    onSelectTag: (TagColor) -> Unit, onMountSaf: () -> Unit, modifier: Modifier = Modifier
 ) {
     val finderColors = LocalFinderColors.current
     val isTv = LocalIsTv.current
@@ -216,6 +218,26 @@ fun FinderSidebar(
                 subtitle = "${s.protocol.label} • ${s.host}",
                 focusKey = "sb_srv_${s.id}"
             )
+        }
+
+        if (cloudAccounts.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            SidebarHeader("CLOUD STORAGE")
+            cloudAccounts.forEach { account ->
+                val quotaText = if (account.usedBytes >= 0L && account.totalBytes > 0L) {
+                    "${formatFileSize(account.usedBytes)} / ${formatFileSize(account.totalBytes)}"
+                } else {
+                    account.email.ifBlank { account.displayName }
+                }
+                SidebarItem(
+                    label = account.provider.displayName,
+                    icon = Icons.Outlined.CloudQueue,
+                    selected = currentSection == AppSection.FILES && activeCloudAccountId == account.id,
+                    onClick = { onSelectCloudAccount(account) },
+                    subtitle = quotaText,
+                    focusKey = "sb_cloud_${account.id}"
+                )
+            }
         }
 
         Spacer(Modifier.height(12.dp))

@@ -213,26 +213,57 @@ class ApkManagerEngine(private val context: Context) {
         appName: String = bundleFile.nameWithoutExtension
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
+            val limits = BundleValidationLimits()
+            val validation = ApkSafetyValidator.validatePackageBundle(bundleFile, limits)
+            if (validation is BundleValidationResult.Invalid) {
+                error(validation.reason)
+            }
+
             val installer = context.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             val sessionId = installer.createSession(params)
             val session = installer.openSession(sessionId)
             var apkEntryCount = 0
+            var totalStreamedBytes = 0L
             try {
                 ZipFile(bundleFile).use { zip ->
                     val entries = zip.entries()
+                    val usedSessionNames = mutableSetOf<String>()
                     while (entries.hasMoreElements()) {
                         val entry = entries.nextElement()
+                        if (!ApkSafetyValidator.isSafeZipEntryPath(entry.name)) {
+                            error("Blocked unsafe path traversal entry: ${entry.name}")
+                        }
                         if (!entry.isDirectory && entry.name.lowercase(Locale.ROOT).endsWith(".apk")) {
-                            val safeEntryName = entry.name.substringAfterLast('/').ifBlank { "split_$apkEntryCount.apk" }
+                            apkEntryCount++
+                            if (apkEntryCount > limits.maxApkEntryCount) {
+                                error("Bundle exceeds max APK split limit (${limits.maxApkEntryCount})")
+                            }
+                            val rawLeaf = entry.name.substringAfterLast('/')
+                                .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+                                .ifBlank { "split_$apkEntryCount.apk" }
+                            var safeEntryName = rawLeaf
+                            var dupIdx = 1
+                            while (!usedSessionNames.add(safeEntryName)) {
+                                safeEntryName = "${rawLeaf.substringBeforeLast('.')}_$dupIdx.apk"
+                                dupIdx++
+                            }
                             val size = if (entry.size >= 0L) entry.size else -1L
                             session.openWrite(safeEntryName, 0, size).use { out ->
                                 zip.getInputStream(entry).use { inp ->
-                                    inp.copyTo(out, 64 * 1024)
+                                    val buffer = ByteArray(64 * 1024)
+                                    while (true) {
+                                        val read = inp.read(buffer)
+                                        if (read <= 0) break
+                                        totalStreamedBytes += read
+                                        if (totalStreamedBytes > limits.maxTotalExtractedBytes) {
+                                            error("Extracted bundle size exceeds safety cap (${limits.maxTotalExtractedBytes / (1024L * 1024L)} MB)")
+                                        }
+                                        out.write(buffer, 0, read)
+                                    }
                                 }
                                 session.fsync(out)
                             }
-                            apkEntryCount++
                         }
                     }
                 }
@@ -267,6 +298,10 @@ class ApkManagerEngine(private val context: Context) {
         appName: String = apkFile.nameWithoutExtension
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
+            val validation = ApkSafetyValidator.validatePackageBundle(apkFile)
+            if (validation is BundleValidationResult.Invalid) {
+                error(validation.reason)
+            }
             val installer = context.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
             val sessionId = installer.createSession(params)

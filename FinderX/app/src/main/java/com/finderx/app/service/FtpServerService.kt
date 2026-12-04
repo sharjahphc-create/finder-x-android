@@ -41,11 +41,23 @@ class FtpServerService : Service() {
                 password = intent?.getStringExtra(EXTRA_PASS) ?: s.ftpPassword,
                 allowAnonymous = intent?.getBooleanExtra(EXTRA_ANON, s.ftpAnonymous) ?: s.ftpAnonymous,
                 readOnly = intent?.getBooleanExtra(EXTRA_RO, s.ftpReadOnly) ?: s.ftpReadOnly,
-                rootPath = intent?.getStringExtra(EXTRA_ROOT) ?: s.ftpRootPath
+                rootPath = intent?.getStringExtra(EXTRA_ROOT) ?: s.ftpRootPath,
+                enableExplicitFtps = intent?.getBooleanExtra(EXTRA_FTPS, s.ftpEnableFtps) ?: s.ftpEnableFtps,
+                requireTls = intent?.getBooleanExtra(EXTRA_REQUIRE_TLS, s.ftpRequireTls) ?: s.ftpRequireTls,
+                passivePortStart = intent?.getIntExtra(EXTRA_PASSIVE_START, s.ftpPassivePortStart) ?: s.ftpPassivePortStart,
+                passivePortEnd = intent?.getIntExtra(EXTRA_PASSIVE_END, s.ftpPassivePortEnd) ?: s.ftpPassivePortEnd,
+                maxConnections = intent?.getIntExtra(EXTRA_MAX_CONN, s.ftpMaxConnections) ?: s.ftpMaxConnections,
+                idleTimeoutSeconds = intent?.getIntExtra(EXTRA_IDLE_TIMEOUT, s.ftpIdleTimeoutSeconds) ?: s.ftpIdleTimeoutSeconds,
+                ipAllowList = intent?.getStringExtra(EXTRA_IP_ALLOW_LIST) ?: s.ftpIpAllowList
             )
             acquireLocks()
             app.container.ftpServerEngine.start(config)
-            postNotification(app.container.ftpServerEngine.state.value.addressUrl.ifBlank { "Port ${config.port}" })
+            val runtime = app.container.ftpServerEngine.state.value
+            val label = buildString {
+                append(runtime.addressUrl.ifBlank { "Port ${config.port}" })
+                if (runtime.ftpsEnabled) append(if (runtime.tlsRequired) " • TLS Required" else " • Explicit FTPS")
+            }
+            postNotification(label)
         }
         return START_STICKY
     }
@@ -90,12 +102,27 @@ class FtpServerService : Service() {
         const val ACTION_START = "com.finderx.app.FTP_START"; const val ACTION_STOP = "com.finderx.app.FTP_STOP"
         const val EXTRA_PORT = "extra_port"; const val EXTRA_USER = "extra_user"; const val EXTRA_PASS = "extra_pass"
         const val EXTRA_ANON = "extra_anon"; const val EXTRA_RO = "extra_ro"; const val EXTRA_ROOT = "extra_root"
+        const val EXTRA_FTPS = "extra_ftps"; const val EXTRA_REQUIRE_TLS = "extra_require_tls"
+        const val EXTRA_PASSIVE_START = "extra_passive_start"; const val EXTRA_PASSIVE_END = "extra_passive_end"
+        const val EXTRA_MAX_CONN = "extra_max_conn"; const val EXTRA_IDLE_TIMEOUT = "extra_idle_timeout"
+        const val EXTRA_IP_ALLOW_LIST = "extra_ip_allow_list"
 
         fun start(context: Context, config: FtpServerConfig) {
             context.startForegroundService(Intent(context, FtpServerService::class.java).apply {
-                action = ACTION_START; putExtra(EXTRA_PORT, config.port); putExtra(EXTRA_USER, config.username)
-                putExtra(EXTRA_PASS, config.password); putExtra(EXTRA_ANON, config.allowAnonymous)
-                putExtra(EXTRA_RO, config.readOnly); putExtra(EXTRA_ROOT, config.rootPath)
+                action = ACTION_START
+                putExtra(EXTRA_PORT, config.port)
+                putExtra(EXTRA_USER, config.username)
+                putExtra(EXTRA_PASS, config.password)
+                putExtra(EXTRA_ANON, config.allowAnonymous)
+                putExtra(EXTRA_RO, config.readOnly)
+                putExtra(EXTRA_ROOT, config.rootPath)
+                putExtra(EXTRA_FTPS, config.enableExplicitFtps)
+                putExtra(EXTRA_REQUIRE_TLS, config.requireTls)
+                putExtra(EXTRA_PASSIVE_START, config.passivePortStart)
+                putExtra(EXTRA_PASSIVE_END, config.passivePortEnd)
+                putExtra(EXTRA_MAX_CONN, config.maxConnections)
+                putExtra(EXTRA_IDLE_TIMEOUT, config.idleTimeoutSeconds)
+                putExtra(EXTRA_IP_ALLOW_LIST, config.ipAllowList)
             })
         }
         fun stop(context: Context) { context.startService(Intent(context, FtpServerService::class.java).setAction(ACTION_STOP)) }

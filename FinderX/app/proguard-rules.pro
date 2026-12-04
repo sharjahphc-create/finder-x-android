@@ -35,9 +35,16 @@
 # Built-in FinderX FTP & WebFS Servers
 -keep class com.finderx.app.data.network.FtpServerEngine { *; }
 -keep class com.finderx.app.data.network.FtpServerEngine$** { *; }
+-keep class com.finderx.app.data.network.FtpProtocol { *; }
+-keep class com.finderx.app.data.network.FtpProtocol$** { *; }
+-keep class com.finderx.app.data.network.FtpTlsCertificateManager { *; }
+-keep class com.finderx.app.data.network.FtpTlsCertificateManager$** { *; }
 -keep class com.finderx.app.data.network.WebFsServerEngine { *; }
 -keep class com.finderx.app.data.network.WebFsServerEngine$** { *; }
+-keep class com.finderx.app.data.cloud.** { *; }
 -keep class com.finderx.app.data.model.** { *; }
+-keep class androidx.browser.** { *; }
+-dontwarn androidx.browser.**
 
 # Remote Network Clients
 -keep class org.apache.commons.net.** { *; }

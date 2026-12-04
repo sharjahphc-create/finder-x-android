@@ -924,65 +924,109 @@ fun WifiShareScreen(
                             HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
                             pairedDevices.forEach { dev ->
                                 val isOnline = engine.isPairedDeviceOnline(dev.id)
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(MaterialTheme.colorScheme.background)
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(
-                                        if (dev.isTv) Icons.Outlined.Tv else Icons.Outlined.Smartphone,
-                                        null,
-                                        tint = if (isOnline) Color(0xFF34C759) else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(26.dp.tvScaled(isTv))
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Text(dev.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            if (isOnline) {
-                                                Text(
-                                                    if (dev.isTv) "TV online" else "Online",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = Color(0xFF28A745),
-                                                    fontWeight = FontWeight.Bold
-                                                )
-                                            }
-                                        }
-                                        Text(
-                                            "${if (dev.lastIp.isNotBlank()) "${dev.lastIp}:${dev.lastPort}" else "Waiting on LAN"} • Paired HMAC key stored",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = finderColors.secondaryText,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            if (dev.isTv) Icons.Outlined.Tv else Icons.Outlined.Smartphone,
+                                            null,
+                                            tint = if (isOnline) Color(0xFF34C759) else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(26.dp.tvScaled(isTv))
                                         )
-                                    }
-                                    if (!isTv && state.queue.isNotEmpty()) {
-                                        Button(
-                                            onClick = {
-                                                scope.launch {
-                                                    engine.sendQueueToPairedDevice(dev).fold(
-                                                        onSuccess = { c -> onMessage("Sent $c item(s) to ${dev.displayName}") },
-                                                        onFailure = { onMessage("Send failed: ${it.message}") }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(dev.displayName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                if (isOnline) {
+                                                    Text(
+                                                        if (dev.isTv) "TV online" else "Online",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color(0xFF28A745),
+                                                        fontWeight = FontWeight.Bold
                                                     )
                                                 }
+                                            }
+                                            Text(
+                                                "${if (dev.lastIp.isNotBlank()) "${dev.lastIp}:${dev.lastPort}" else "Waiting on LAN"} • Paired HMAC key stored",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = finderColors.secondaryText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (!isTv && state.queue.isNotEmpty()) {
+                                            Button(
+                                                onClick = {
+                                                    scope.launch {
+                                                        engine.sendQueueToPairedDevice(dev).fold(
+                                                            onSuccess = { c -> onMessage("Sent $c item(s) to ${dev.displayName}") },
+                                                            onFailure = { onMessage("Send failed: ${it.message}") }
+                                                        )
+                                                    }
+                                                },
+                                                modifier = Modifier.tvFocusRing(controlShape)
+                                            ) { Text("Send") }
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                renameTarget = dev
+                                                renameText = dev.displayName
                                             },
                                             modifier = Modifier.tvFocusRing(controlShape)
-                                        ) { Text("Send") }
+                                        ) { Icon(Icons.Outlined.Edit, "Rename") }
+                                        IconButton(
+                                            onClick = { removeConfirmTarget = dev },
+                                            modifier = Modifier.tvFocusRing(controlShape)
+                                        ) { Icon(Icons.Outlined.DeleteOutline, "Remove", tint = Color(0xFFFF3B30)) }
                                     }
-                                    IconButton(
-                                        onClick = {
-                                            renameTarget = dev
-                                            renameText = dev.displayName
-                                        },
-                                        modifier = Modifier.tvFocusRing(controlShape)
-                                    ) { Icon(Icons.Outlined.Edit, "Rename") }
-                                    IconButton(
-                                        onClick = { removeConfirmTarget = dev },
-                                        modifier = Modifier.tvFocusRing(controlShape)
-                                    ) { Icon(Icons.Outlined.DeleteOutline, "Remove", tint = Color(0xFFFF3B30)) }
+
+                                    if (!dev.isTv) {
+                                        HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(controlShape)
+                                                .tvFocusRing(controlShape)
+                                                .clickable {
+                                                    engine.setPairedDeviceTrustForApkInstalls(dev.id, !dev.trustForApkInstalls)
+                                                    onMessage(
+                                                        if (!dev.trustForApkInstalls) "Trusted ${dev.displayName} for installs (signature changes still confirm)"
+                                                        else "Review screen re-enabled for ${dev.displayName}"
+                                                    )
+                                                }
+                                                .padding(vertical = 2.dp, horizontal = 4.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text("Trust this phone for app installs", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                                Text(
+                                                    "Skips safety review for valid apps (always confirms signature changes & downgrades)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = finderColors.secondaryText
+                                                )
+                                            }
+                                            Switch(
+                                                checked = dev.trustForApkInstalls,
+                                                onCheckedChange = { trusted ->
+                                                    engine.setPairedDeviceTrustForApkInstalls(dev.id, trusted)
+                                                    onMessage(
+                                                        if (trusted) "Trusted ${dev.displayName} for installs (signature changes still confirm)"
+                                                        else "Review screen re-enabled for ${dev.displayName}"
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

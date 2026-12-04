@@ -47,6 +47,9 @@
 
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
+        <intent>
+            <action android:name="android.support.customtabs.action.CustomTabsService" />
+        </intent>
     </queries>
 
     <application
@@ -102,6 +105,14 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="resource/folder" />
                 <data android:mimeType="vnd.android.document/directory" />
+            </intent-filter>
+
+            <!-- OAuth 2.0 PKCE redirect URI callback for optional cloud storage providers -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="com.finderx.app" />
             </intent-filter>
         </activity>
 

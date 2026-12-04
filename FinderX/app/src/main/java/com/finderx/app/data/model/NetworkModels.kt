@@ -11,8 +11,19 @@ data class SavedServer(
 )
 
 data class FtpServerConfig(
-    val port: Int = 2121, val username: String = "finderx", val password: String = "finderx",
-    val allowAnonymous: Boolean = false, val readOnly: Boolean = false, val rootPath: String = ""
+    val port: Int = 2121,
+    val username: String = "finderx",
+    val password: String = "finderx",
+    val allowAnonymous: Boolean = false,
+    val readOnly: Boolean = false,
+    val rootPath: String = "",
+    val enableExplicitFtps: Boolean = false,
+    val requireTls: Boolean = false,
+    val passivePortStart: Int = 50000,
+    val passivePortEnd: Int = 50100,
+    val maxConnections: Int = 5,
+    val idleTimeoutSeconds: Int = 300,
+    val ipAllowList: String = ""
 )
 
 data class WebFsServerConfig(
@@ -21,13 +32,25 @@ data class WebFsServerConfig(
 )
 
 data class ServerLogEntry(
-    val timestamp: Long = System.currentTimeMillis(), val clientAddress: String,
-    val message: String, val isError: Boolean = false
+    val timestamp: Long = System.currentTimeMillis(),
+    val clientAddress: String,
+    val message: String,
+    val isError: Boolean = false,
+    val tlsState: String = ""
 )
 
 data class ServerRuntimeState(
-    val isRunning: Boolean = false, val addressUrl: String = "", val webDavUrl: String = "",
-    val activeConnections: Int = 0, val logs: List<ServerLogEntry> = emptyList(), val errorMessage: String? = null
+    val isRunning: Boolean = false,
+    val addressUrl: String = "",
+    val webDavUrl: String = "",
+    val activeConnections: Int = 0,
+    val logs: List<ServerLogEntry> = emptyList(),
+    val errorMessage: String? = null,
+    val ftpsEnabled: Boolean = false,
+    val tlsRequired: Boolean = false,
+    val tlsCertFingerprintSha256: String = "",
+    val passivePortRange: String = "",
+    val maxConnections: Int = 5
 )
 
 enum class ApkInstallStatus(val label: String) {

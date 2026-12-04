@@ -352,9 +352,18 @@ class ArchiveManager {
         return selected.any { sel -> val clean = sel.trimStart('/').trimEnd('/'); norm == clean || norm.startsWith("$clean/") }
     }
 
-    private fun safeChildFile(canonicalDest: File, entryName: String): File {
-        val target = File(canonicalDest, entryName.trimStart('/')).canonicalFile
-        if (!target.path.startsWith(canonicalDest.path)) throw SecurityException("Blocked unsafe archive path traversal: $entryName")
+    internal fun safeChildFile(canonicalDest: File, entryName: String): File {
+        val normalized = entryName.replace('\\', '/').trimStart('/')
+        val segments = normalized.split('/')
+        if (segments.any { it == ".." }) {
+            throw SecurityException("Blocked unsafe archive path traversal: $entryName")
+        }
+        val target = File(canonicalDest, normalized).canonicalFile
+        val destPath = canonicalDest.canonicalPath
+        val destPrefix = if (destPath.endsWith(File.separator)) destPath else destPath + File.separator
+        if (target.path != destPath && !target.path.startsWith(destPrefix)) {
+            throw SecurityException("Blocked unsafe archive path traversal: $entryName")
+        }
         return target
     }
 }
