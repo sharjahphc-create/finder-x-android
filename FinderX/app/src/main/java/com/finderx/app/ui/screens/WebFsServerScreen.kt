@@ -5,24 +5,31 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,12 +53,16 @@ import com.finderx.app.data.model.WebFsServerConfig
 import com.finderx.app.data.network.WebFsServerEngine
 import com.finderx.app.data.tools.FileToolsEngine
 import com.finderx.app.service.WebFsServerService
+import com.finderx.app.ui.components.FolderPickerDialog
 import com.finderx.app.ui.theme.FinderMono
 import com.finderx.app.ui.theme.FinderTvMono
 import com.finderx.app.ui.theme.LocalFinderColors
 import com.finderx.app.ui.tv.LocalIsTv
 import com.finderx.app.ui.tv.TvFocusArea
 import com.finderx.app.ui.tv.tvFocusRing
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -78,7 +89,26 @@ fun WebFsServerScreen(
     var password by remember(settings.webFsPassword) { mutableStateOf(settings.webFsPassword) }
     var readOnly by remember(settings.webFsReadOnly) { mutableStateOf(settings.webFsReadOnly) }
     var rootPath by remember(settings.webFsRootPath) { mutableStateOf(settings.webFsRootPath.ifBlank { defaultRootPath }) }
+    var showFolderPicker by remember { mutableStateOf(false) }
+    var rootPathError by remember { mutableStateOf<String?>(null) }
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
+
+    LaunchedEffect(rootPath) {
+        val trimmed = rootPath.trim()
+        rootPathError = withContext(Dispatchers.IO) {
+            when {
+                trimmed.isEmpty() -> "Folder path cannot be empty"
+                else -> {
+                    val dir = File(trimmed)
+                    when {
+                        !dir.exists() -> "Folder does not exist"
+                        !dir.isDirectory -> "Path is not a folder"
+                        else -> null
+                    }
+                }
+            }
+        }
+    }
 
     val qrBitmap = remember(state.addressUrl) {
         if (state.isRunning && state.addressUrl.isNotBlank()) toolsEngine.generateQrCode(state.addressUrl, 400) else null
@@ -136,27 +166,58 @@ fun WebFsServerScreen(
         Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface) {
             Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Server Settings", style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = portText,
-                        onValueChange = { portText = it },
-                        label = { Text("HTTP Port") },
-                        singleLine = true,
-                        enabled = !state.isRunning,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
-                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
-                        modifier = Modifier.weight(1f).tvFocusRing(shape = RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "webfs_port")
-                    )
-                    OutlinedTextField(
-                        value = rootPath,
-                        onValueChange = { rootPath = it },
-                        label = { Text("Root Directory") },
-                        singleLine = true,
-                        enabled = !state.isRunning,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
-                        modifier = Modifier.weight(2f).tvFocusRing(shape = RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "webfs_root")
-                    )
+                OutlinedTextField(
+                    value = portText,
+                    onValueChange = { portText = it },
+                    label = { Text("HTTP Port") },
+                    singleLine = true,
+                    enabled = !state.isRunning,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
+                    modifier = Modifier.fillMaxWidth().tvFocusRing(shape = RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "webfs_port")
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = rootPath,
+                            onValueChange = { rootPath = it },
+                            label = { Text("Root Directory") },
+                            textStyle = monoStyle,
+                            singleLine = true,
+                            enabled = !state.isRunning,
+                            isError = rootPathError != null,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
+                            modifier = Modifier.weight(1f).tvFocusRing(shape = RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "webfs_root")
+                        )
+                        OutlinedButton(
+                            onClick = { showFolderPicker = true },
+                            enabled = !state.isRunning,
+                            modifier = Modifier.tvFocusRing(shape = RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "webfs_choose_root")
+                        ) {
+                            Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Choose folder", maxLines = 1)
+                        }
+                    }
+                    rootPathError?.let { err ->
+                        Text(
+                            text = err,
+                            color = Color(0xFFFF3B30),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (state.isRunning) {
+                        Text(
+                            text = "Restart the server to apply the new folder",
+                            color = finderColors.secondaryText,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
                 Row(
                     modifier = Modifier
@@ -229,5 +290,16 @@ fun WebFsServerScreen(
                 }
             }
         }
+    }
+
+    if (showFolderPicker) {
+        FolderPickerDialog(
+            initialPath = rootPath,
+            onDismiss = { showFolderPicker = false },
+            onSelect = { selected ->
+                rootPath = selected
+                showFolderPicker = false
+            }
+        )
     }
 }

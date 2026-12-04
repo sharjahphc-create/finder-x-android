@@ -119,7 +119,7 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
   {
     id: 'engines-services',
     title: 'Archives, Cloud, Wi-Fi Share, Network Servers & Services',
-    badge: '34 files',
+    badge: '36 files',
     icon: <Server className="w-4 h-4 text-[#FF9500]" />,
     files: [
       'app/src/main/java/com/finderx/app/data/archive/ArchiveManager.kt',
@@ -150,6 +150,8 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
       'app/src/main/java/com/finderx/app/data/tools/DownloadOrganizer.kt',
       'app/src/test/java/com/finderx/app/data/tools/DownloadOrganizerTest.kt',
       'app/src/main/java/com/finderx/app/data/tools/FileToolsEngine.kt',
+      'app/src/main/java/com/finderx/app/data/tools/FolderPickerLogic.kt',
+      'app/src/test/java/com/finderx/app/data/tools/FolderPickerLogicTest.kt',
       'app/src/main/java/com/finderx/app/data/tools/SecureVaultEngine.kt',
       'app/src/main/java/com/finderx/app/service/ApkInstallResultReceiver.kt',
       'app/src/main/java/com/finderx/app/service/FileOperationService.kt',
@@ -161,7 +163,7 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
   {
     id: 'ui-core',
     title: 'macOS Theme, Custom Icons, State & Components',
-    badge: '20 files',
+    badge: '21 files',
     icon: <Columns2 className="w-4 h-4 text-[#AF52DE]" />,
     files: [
       'app/src/main/java/com/finderx/app/ui/theme/Color.kt',
@@ -177,6 +179,7 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
       'app/src/main/java/com/finderx/app/ui/components/FilePaneView.kt',
       'app/src/main/java/com/finderx/app/ui/components/FinderSidebar.kt',
       'app/src/main/java/com/finderx/app/ui/components/FinderTopBar.kt',
+      'app/src/main/java/com/finderx/app/ui/components/FolderPickerDialog.kt',
       'app/src/main/java/com/finderx/app/ui/components/MacTrafficLights.kt',
       'app/src/main/java/com/finderx/app/ui/components/PermissionOnboardingScreen.kt',
       'app/src/main/java/com/finderx/app/ui/components/PropertiesDialog.kt',
@@ -226,7 +229,7 @@ const WORKFLOW_STEPS = [
   { step: '02', name: 'Set up JDK 17 (Temurin)', detail: 'actions/setup-java@v5 • java-version: 17' },
   { step: '03', name: 'Set up Gradle 8.7', detail: 'gradle/actions/setup-gradle@v5 (cached)' },
   { step: '04', name: 'Bootstrap Gradle wrapper jar', detail: 'Auto-generates gradle-wrapper.jar if absent + chmod +x gradlew' },
-  { step: '05', name: 'Run JUnit 4 Unit Tests (JVM)', detail: './gradlew testDebugUnitTest --console=plain (13 pure-JVM suites)' },
+  { step: '05', name: 'Run JUnit 4 Unit Tests (JVM)', detail: './gradlew testDebugUnitTest --console=plain (14 pure-JVM suites)' },
   { step: '06', name: 'Publish Test Summary & Reports', detail: 'JUnit XML summary in Job Summary + FinderX-Unit-Test-Reports artifact' },
   { step: '07', name: 'Decode Release Keystore', detail: 'Uses KEYSTORE_BASE64 secrets or safely falls back to debug signing' },
   { step: '08', name: 'Assemble Debug & Release APKs', detail: './gradlew assembleDebug & assembleRelease (R8 + ProGuard hardened)' },

@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.Button
@@ -62,6 +63,7 @@ import com.finderx.app.data.network.FtpProtocol
 import com.finderx.app.data.network.FtpServerEngine
 import com.finderx.app.data.tools.FileToolsEngine
 import com.finderx.app.service.FtpServerService
+import com.finderx.app.ui.components.FolderPickerDialog
 import com.finderx.app.ui.theme.FinderMono
 import com.finderx.app.ui.theme.FinderTvMono
 import com.finderx.app.ui.theme.LocalFinderColors
@@ -71,6 +73,7 @@ import com.finderx.app.ui.tv.tvFocusRing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -107,9 +110,28 @@ fun FtpServerScreen(
     var idleTimeoutText by remember(settings.ftpIdleTimeoutSeconds) { mutableStateOf(settings.ftpIdleTimeoutSeconds.toString()) }
     var ipAllowList by remember(settings.ftpIpAllowList) { mutableStateOf(settings.ftpIpAllowList) }
     var certBusy by remember { mutableStateOf(false) }
+    var showFolderPicker by remember { mutableStateOf(false) }
+    var rootPathError by remember { mutableStateOf<String?>(null) }
 
     val timeFmt = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     val controlShape = RoundedCornerShape(8.dp)
+
+    LaunchedEffect(rootPath) {
+        val trimmed = rootPath.trim()
+        rootPathError = withContext(Dispatchers.IO) {
+            when {
+                trimmed.isEmpty() -> "Folder path cannot be empty"
+                else -> {
+                    val dir = File(trimmed)
+                    when {
+                        !dir.exists() -> "Folder does not exist"
+                        !dir.isDirectory -> "Path is not a folder"
+                        else -> null
+                    }
+                }
+            }
+        }
+    }
 
     // Pre-generate or load the local FTPS certificate fingerprint when user turns on Explicit FTPS
     LaunchedEffect(enableExplicitFtps) {
@@ -237,27 +259,58 @@ fun FtpServerScreen(
         Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface) {
             Column(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Server Configuration", style = MaterialTheme.typography.titleMedium)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = portText,
-                        onValueChange = { portText = it.filter(Char::isDigit).take(5) },
-                        label = { Text("Port") },
-                        singleLine = true,
-                        enabled = !state.isRunning,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
-                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
-                        modifier = Modifier.weight(1f).tvFocusRing(shape = controlShape, area = TvFocusArea.CONTENT, focusKey = "ftp_port")
-                    )
-                    OutlinedTextField(
-                        value = rootPath,
-                        onValueChange = { rootPath = it },
-                        label = { Text("Root Directory") },
-                        singleLine = true,
-                        enabled = !state.isRunning,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
-                        modifier = Modifier.weight(2f).tvFocusRing(shape = controlShape, area = TvFocusArea.CONTENT, focusKey = "ftp_root")
-                    )
+                OutlinedTextField(
+                    value = portText,
+                    onValueChange = { portText = it.filter(Char::isDigit).take(5) },
+                    label = { Text("Port") },
+                    singleLine = true,
+                    enabled = !state.isRunning,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                    keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
+                    modifier = Modifier.fillMaxWidth().tvFocusRing(shape = controlShape, area = TvFocusArea.CONTENT, focusKey = "ftp_port")
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = rootPath,
+                            onValueChange = { rootPath = it },
+                            label = { Text("Root Directory") },
+                            textStyle = monoStyle,
+                            singleLine = true,
+                            enabled = !state.isRunning,
+                            isError = rootPathError != null,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                            keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Next) }),
+                            modifier = Modifier.weight(1f).tvFocusRing(shape = controlShape, area = TvFocusArea.CONTENT, focusKey = "ftp_root")
+                        )
+                        OutlinedButton(
+                            onClick = { showFolderPicker = true },
+                            enabled = !state.isRunning,
+                            modifier = Modifier.tvFocusRing(shape = controlShape, area = TvFocusArea.CONTENT, focusKey = "ftp_choose_root")
+                        ) {
+                            Icon(Icons.Outlined.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Choose folder", maxLines = 1)
+                        }
+                    }
+                    rootPathError?.let { err ->
+                        Text(
+                            text = err,
+                            color = Color(0xFFFF3B30),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (state.isRunning) {
+                        Text(
+                            text = "Restart the server to apply the new folder",
+                            color = finderColors.secondaryText,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -573,5 +626,16 @@ fun FtpServerScreen(
                 Spacer(Modifier.height(4.dp))
             }
         }
+    }
+
+    if (showFolderPicker) {
+        FolderPickerDialog(
+            initialPath = rootPath,
+            onDismiss = { showFolderPicker = false },
+            onSelect = { selected ->
+                rootPath = selected
+                showFolderPicker = false
+            }
+        )
     }
 }
