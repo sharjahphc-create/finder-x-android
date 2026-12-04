@@ -17,6 +17,7 @@ import com.finderx.app.R
 import com.finderx.app.data.model.ConflictResolution
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.FileProperties
+import com.finderx.app.data.model.RecycleBinItem
 import com.finderx.app.data.model.SearchQuery
 import com.finderx.app.data.model.SortField
 import com.finderx.app.data.model.SortOrder
@@ -33,6 +34,23 @@ import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.util.Locale
+
+data class TransferOutcome(
+    val sourcePath: String,
+    val targetPath: String,
+    val isDirectory: Boolean,
+    val size: Long,
+    val lastModified: Long,
+    val skipped: Boolean,
+    val replacedExisting: Boolean,
+    val usesShizuku: Boolean = false
+)
+
+data class DeleteOutcome(
+    val totalDeleted: Int,
+    val recycledItems: List<RecycleBinItem>,
+    val permanentCount: Int
+)
 
 class FileSystemRepository(
     private val context: Context,
@@ -229,21 +247,38 @@ class FileSystemRepository(
         }
     }
 
-    suspend fun deleteItems(items: List<FileItem>, useRecycleBin: Boolean, rootEnabled: Boolean, shizukuEnabled: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
+    suspend fun deleteItems(items: List<FileItem>, useRecycleBin: Boolean, rootEnabled: Boolean, shizukuEnabled: Boolean = false): Result<Int> =
+        deleteItemsDetailed(items, useRecycleBin, rootEnabled, shizukuEnabled).map { it.totalDeleted }
+
+    suspend fun deleteItemsDetailed(items: List<FileItem>, useRecycleBin: Boolean, rootEnabled: Boolean, shizukuEnabled: Boolean = false): Result<DeleteOutcome> = withContext(Dispatchers.IO) {
         runCatching {
             var count = 0
+            var permanentCount = 0
+            val recycled = mutableListOf<RecycleBinItem>()
             for (item in items) {
-                if (item.safUri != null) { if (safFileHelper.delete(item.safUri)) count++ }
-                else if (shizukuEnabled && shizukuFileHelper.isRestrictedAndroidPath(item.path)) {
-                    if (shizukuFileHelper.delete(item.path)) count++
+                if (item.safUri != null) {
+                    if (safFileHelper.delete(item.safUri)) {
+                        count++
+                        permanentCount++
+                    }
+                } else if (shizukuEnabled && shizukuFileHelper.isRestrictedAndroidPath(item.path)) {
+                    if (shizukuFileHelper.delete(item.path)) {
+                        count++
+                        permanentCount++
+                    }
                 } else {
                     val file = File(item.path)
                     if (!file.exists()) continue
-                    if (useRecycleBin) { recycleBinManager.moveToRecycleBin(file); count++ }
-                    else if (file.deleteRecursively() || (shizukuEnabled && shizukuFileHelper.delete(file.absolutePath)) || (rootEnabled && rootShellHelper.delete(file.absolutePath))) count++
+                    if (useRecycleBin) {
+                        recycled += recycleBinManager.moveToRecycleBin(file)
+                        count++
+                    } else if (file.deleteRecursively() || (shizukuEnabled && shizukuFileHelper.delete(file.absolutePath)) || (rootEnabled && rootShellHelper.delete(file.absolutePath))) {
+                        count++
+                        permanentCount++
+                    }
                 }
             }
-            count
+            DeleteOutcome(totalDeleted = count, recycledItems = recycled, permanentCount = permanentCount)
         }
     }
 
@@ -252,32 +287,92 @@ class FileSystemRepository(
         conflictResolver: suspend (String, String) -> ConflictResolution,
         onBytesCopied: (Long) -> Unit, isCancelled: () -> Boolean, waitWhilePaused: suspend () -> Unit,
         shizukuEnabled: Boolean = false
-    ) = withContext(Dispatchers.IO) {
+    ): TransferOutcome = withContext(Dispatchers.IO) {
         if (shizukuEnabled && (shizukuFileHelper.isRestrictedAndroidPath(source.absolutePath) || shizukuFileHelper.isRestrictedAndroidPath(destDir.absolutePath))) {
             val targetPath = File(destDir, source.name).absolutePath
             if (!shizukuFileHelper.copyInternal(source.absolutePath, targetPath, isMove)) {
                 error("Shizuku transfer failed for ${source.name}")
             }
-            onBytesCopied(if (source.isFile) source.length() else 0L)
-            return@withContext
+            val size = if (source.isFile) source.length() else 0L
+            onBytesCopied(size)
+            return@withContext TransferOutcome(
+                sourcePath = source.absolutePath,
+                targetPath = targetPath,
+                isDirectory = source.isDirectory,
+                size = size,
+                lastModified = System.currentTimeMillis(),
+                skipped = false,
+                replacedExisting = false,
+                usesShizuku = true
+            )
         }
+        val wasDirectory = source.isDirectory
+        var replacedExisting = false
         var target = File(destDir, source.name)
         if (target.exists() && target.canonicalPath != source.canonicalPath) {
             when (conflictResolver(source.name, target.absolutePath)) {
-                ConflictResolution.SKIP -> return@withContext
-                ConflictResolution.REPLACE -> target.deleteRecursively()
+                ConflictResolution.SKIP -> return@withContext TransferOutcome(
+                    sourcePath = source.absolutePath,
+                    targetPath = target.absolutePath,
+                    isDirectory = wasDirectory,
+                    size = 0L,
+                    lastModified = 0L,
+                    skipped = true,
+                    replacedExisting = false
+                )
+                ConflictResolution.REPLACE -> {
+                    target.deleteRecursively()
+                    replacedExisting = true
+                }
                 ConflictResolution.KEEP_BOTH -> target = resolveUniqueFile(destDir, source.name)
             }
         } else if (target.canonicalPath == source.canonicalPath) {
-            if (isMove) return@withContext
+            if (isMove) return@withContext TransferOutcome(
+                sourcePath = source.absolutePath,
+                targetPath = target.absolutePath,
+                isDirectory = wasDirectory,
+                size = 0L,
+                lastModified = 0L,
+                skipped = true,
+                replacedExisting = false
+            )
             target = resolveUniqueFile(destDir, source.name)
         }
         if (isMove && source.renameTo(target)) {
-            onBytesCopied(if (target.isFile) target.length() else 0L)
-            return@withContext
+            val size = if (target.isFile) target.length() else 0L
+            onBytesCopied(size)
+            return@withContext TransferOutcome(
+                sourcePath = source.absolutePath,
+                targetPath = target.absolutePath,
+                isDirectory = target.isDirectory,
+                size = size,
+                lastModified = target.lastModified(),
+                skipped = false,
+                replacedExisting = replacedExisting
+            )
         }
         copyRecursive(source, target, onBytesCopied, isCancelled, waitWhilePaused)
-        if (isMove && !isCancelled()) source.deleteRecursively()
+        if (isCancelled()) {
+            return@withContext TransferOutcome(
+                sourcePath = source.absolutePath,
+                targetPath = target.absolutePath,
+                isDirectory = wasDirectory,
+                size = 0L,
+                lastModified = 0L,
+                skipped = true,
+                replacedExisting = replacedExisting
+            )
+        }
+        if (isMove) source.deleteRecursively()
+        TransferOutcome(
+            sourcePath = source.absolutePath,
+            targetPath = target.absolutePath,
+            isDirectory = target.isDirectory,
+            size = if (target.isFile) target.length() else 0L,
+            lastModified = target.lastModified(),
+            skipped = false,
+            replacedExisting = replacedExisting
+        )
     }
 
     private suspend fun copyRecursive(src: File, dst: File, onBytesCopied: (Long) -> Unit, isCancelled: () -> Boolean, waitWhilePaused: suspend () -> Unit) {

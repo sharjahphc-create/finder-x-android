@@ -52,3 +52,10 @@ data class IncomingFileRequest(
     val files: List<IncomingExternalFile>,
     val preferSaveAs: Boolean
 )
+data class SnackbarNotice(
+    val id: String = UUID.randomUUID().toString(),
+    val message: String,
+    val actionLabel: String? = null,
+    val isUndoAction: Boolean = false,
+    val durationMs: Long = 4000L
+)

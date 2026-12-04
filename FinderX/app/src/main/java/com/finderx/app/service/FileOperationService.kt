@@ -14,6 +14,7 @@ import androidx.core.app.ServiceCompat
 import com.finderx.app.FinderXApp
 import com.finderx.app.MainActivity
 import com.finderx.app.R
+import com.finderx.app.data.local.TransferOutcome
 import com.finderx.app.data.model.ConflictRequest
 import com.finderx.app.data.model.ConflictResolution
 import com.finderx.app.data.model.FileOperationProgress
@@ -75,10 +76,11 @@ class FileOperationService : Service() {
         serviceScope.launch {
             try {
                 val shizukuEnabled = container.settingsRepository.settingsFlow.first().shizukuEnabled
+                val outcomes = mutableListOf<TransferOutcome>()
                 sources.forEachIndexed { idx, src ->
                     if (isCancelled.get()) return@forEachIndexed
                     updateProgress((_progress.value ?: initial).copy(currentFileName = src.name, processedItems = idx))
-                    repo.copyOrMoveSingle(
+                    val outcome = repo.copyOrMoveSingle(
                         source = src, destDir = destDir, isMove = isMove,
                         conflictResolver = { name, dstPath ->
                             applyAll ?: awaitConflict(name, dstPath).also { (dec, all) -> if (all) applyAll = dec }.first
@@ -91,8 +93,12 @@ class FileOperationService : Service() {
                         waitWhilePaused = { while (isPaused.get() && !isCancelled.get()) delay(150) },
                         shizukuEnabled = shizukuEnabled
                     )
+                    if (!outcome.skipped) outcomes += outcome
                 }
                 _progress.update { it?.copy(processedItems = sources.size, processedBytes = totalBytes, isCompleted = !isCancelled.get(), isCancelled = isCancelled.get()) }
+                if (!isCancelled.get() && outcomes.isNotEmpty()) {
+                    onTransferCompletedCallback?.invoke(isMove, outcomes)
+                }
                 onOperationFinishedCallback?.invoke()
             } catch (e: Exception) {
                 _progress.update { it?.copy(errorMessage = e.message ?: "Operation failed") }
@@ -147,6 +153,7 @@ class FileOperationService : Service() {
         private val _conflictRequest = MutableStateFlow<ConflictRequest?>(null)
         val conflictRequest: StateFlow<ConflictRequest?> = _conflictRequest.asStateFlow()
         var onOperationFinishedCallback: (() -> Unit)? = null
+        var onTransferCompletedCallback: ((isMove: Boolean, outcomes: List<TransferOutcome>) -> Unit)? = null
 
         fun startTransfer(context: Context, sources: List<String>, destDir: String, isMove: Boolean) {
             context.startForegroundService(Intent(context, FileOperationService::class.java).apply {

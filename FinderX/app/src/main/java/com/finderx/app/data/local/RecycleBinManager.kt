@@ -10,13 +10,13 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
-class RecycleBinManager(private val context: Context) {
+class RecycleBinManager(private val context: Context) : UndoRecyclePort {
 
     private val binRoot: File
         get() = File(context.getExternalFilesDir(null) ?: context.filesDir, "RecycleBin").apply { mkdirs() }
     private val manifestFile: File get() = File(binRoot, "manifest.json")
 
-    suspend fun moveToRecycleBin(source: File): RecycleBinItem = withContext(Dispatchers.IO) {
+    override suspend fun moveToRecycleBin(source: File): RecycleBinItem = withContext(Dispatchers.IO) {
         val id = UUID.randomUUID().toString()
         val container = File(binRoot, id).apply { mkdirs() }
         val destination = File(container, source.name)
@@ -49,6 +49,23 @@ class RecycleBinManager(private val context: Context) {
             }
             if (!stored.renameTo(target)) {
                 stored.copyRecursively(target, overwrite = true)
+                stored.deleteRecursively()
+            }
+            stored.parentFile?.deleteRecursively()
+            saveManifest(loadManifest().filterNot { it.id == item.id })
+            target
+        }
+    }
+
+    override suspend fun restoreExact(item: RecycleBinItem): Result<File> = withContext(Dispatchers.IO) {
+        runCatching {
+            val stored = File(item.storedPath)
+            if (!stored.exists()) error("Recycled file no longer exists")
+            val target = File(item.originalPath)
+            if (target.exists()) error("'${target.name}' already exists at original location")
+            target.parentFile?.mkdirs()
+            if (!stored.renameTo(target)) {
+                stored.copyRecursively(target, overwrite = false)
                 stored.deleteRecursively()
             }
             stored.parentFile?.deleteRecursively()

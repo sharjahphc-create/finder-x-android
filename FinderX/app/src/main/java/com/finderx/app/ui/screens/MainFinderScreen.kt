@@ -34,8 +34,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
@@ -80,6 +82,7 @@ import com.finderx.app.ui.state.PaneId
 import com.finderx.app.ui.state.PaneState
 import com.finderx.app.ui.theme.LocalFinderColors
 import com.finderx.app.ui.viewers.ViewerRouterScreen
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -118,7 +121,8 @@ fun MainFinderScreen(
     val conflictRequest by viewModel.conflictRequest.collectAsState()
     val recentItems by viewModel.recentItems.collectAsState()
     val tagFilter by viewModel.tagFilter.collectAsState()
-    val snackbarMessage by viewModel.snackbarMessage.collectAsState()
+    val snackbarNotice by viewModel.snackbarNotice.collectAsState()
+    val undoState by viewModel.undoState.collectAsState()
     val shizukuStatus by viewModel.shizukuStatus.collectAsState()
     val pendingApkInstall by viewModel.pendingApkInstall.collectAsState()
     val incomingFileRequest by viewModel.incomingFileRequest.collectAsState()
@@ -135,11 +139,26 @@ fun MainFinderScreen(
     var compressTarget by remember { mutableStateOf<Pair<PaneId, List<FileItem>>?>(null) }
     var batchRenameTarget by remember { mutableStateOf<Pair<PaneId, List<FileItem>>?>(null) }
 
-    LaunchedEffect(snackbarMessage) {
-        snackbarMessage?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
-            viewModel.consumeMessage()
+    LaunchedEffect(snackbarNotice?.id) {
+        val notice = snackbarNotice ?: return@LaunchedEffect
+        snackbarHostState.currentSnackbarData?.dismiss()
+        val dismissJob = if (notice.actionLabel != null) {
+            launch {
+                delay(notice.durationMs)
+                snackbarHostState.currentSnackbarData?.dismiss()
+            }
+        } else null
+        val result = snackbarHostState.showSnackbar(
+            message = notice.message,
+            actionLabel = notice.actionLabel,
+            withDismissAction = notice.isUndoAction,
+            duration = if (notice.actionLabel != null) SnackbarDuration.Indefinite else SnackbarDuration.Short
+        )
+        dismissJob?.cancel()
+        if (result == SnackbarResult.ActionPerformed && notice.isUndoAction) {
+            viewModel.undoLastOperation()
         }
+        viewModel.consumeSnackbarNotice(notice.id)
     }
 
     LaunchedEffect(pendingApkInstall) {
@@ -230,6 +249,9 @@ fun MainFinderScreen(
                         sortField = activePane.sortField,
                         sortOrder = activePane.sortOrder,
                         folderIconScale = settings.folderIconScale,
+                        undoState = undoState,
+                        onUndo = { viewModel.undoLastOperation() },
+                        onRedo = { viewModel.redoLastOperation() },
                         onToggleSidebar = { scope.launch { drawerState.open() } },
                         onBack = { viewModel.goBack(activePaneId) },
                         onForward = { viewModel.goForward(activePaneId) },
@@ -553,14 +575,7 @@ fun MainFinderScreen(
             items = items,
             previewProvider = { list, rule -> viewModel.container.fileToolsEngine.previewBatchRename(list, rule) },
             onDismiss = { batchRenameTarget = null },
-            onApply = { previews ->
-                scope.launch {
-                    val count = viewModel.container.fileToolsEngine.applyBatchRename(previews)
-                    viewModel.clearSelection(paneId)
-                    viewModel.loadPane(paneId)
-                    viewModel.showMessage("Batch renamed $count item(s)")
-                }
-            }
+            onApply = { previews -> viewModel.applyBatchRename(paneId, previews) }
         )
     }
 

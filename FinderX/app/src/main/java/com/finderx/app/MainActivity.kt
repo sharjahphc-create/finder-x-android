@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.view.KeyEvent
 import android.webkit.MimeTypeMap
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -168,6 +169,25 @@ class MainActivity : AppCompatActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingIntent(intent)
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if ((hasStorageAccess || onboardingBypassed) &&
+            event.action == KeyEvent.ACTION_DOWN &&
+            event.keyCode == KeyEvent.KEYCODE_Z &&
+            event.isCtrlPressed &&
+            !event.isAltPressed &&
+            viewModel.viewerRequest.value == null &&
+            viewModel.incomingFileRequest.value == null
+        ) {
+            if (event.isShiftPressed) {
+                viewModel.redoLastOperation()
+            } else {
+                viewModel.undoLastOperation()
+            }
+            return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     private fun handleIncomingIntent(intent: Intent?) {

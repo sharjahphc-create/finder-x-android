@@ -4,9 +4,18 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.finderx.app.data.local.CopyEntry
+import com.finderx.app.data.local.ExtractEntry
+import com.finderx.app.data.local.MoveEntry
+import com.finderx.app.data.local.RenameEntry
 import com.finderx.app.data.local.ShizukuStatus
+import com.finderx.app.data.local.TransferOutcome
+import com.finderx.app.data.local.UndoActionResult
+import com.finderx.app.data.local.UndoState
+import com.finderx.app.data.local.UndoableOperation
 import com.finderx.app.data.model.AppSettings
 import com.finderx.app.data.model.ArchiveFormat
+import com.finderx.app.data.model.BatchRenamePreview
 import com.finderx.app.data.model.BookmarkItem
 import com.finderx.app.data.model.ConflictRequest
 import com.finderx.app.data.model.FileCategory
@@ -47,6 +56,7 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     val operationProgress: StateFlow<FileOperationProgress?> = FileOperationService.progress
     val conflictRequest: StateFlow<ConflictRequest?> = FileOperationService.conflictRequest
     val shizukuStatus: StateFlow<ShizukuStatus> = container.shizukuFileHelper.status
+    val undoState: StateFlow<UndoState> = container.undoManager.state
 
     private val _storageVolumes = MutableStateFlow<List<StorageVolumeInfo>>(emptyList())
     val storageVolumes: StateFlow<List<StorageVolumeInfo>> = _storageVolumes.asStateFlow()
@@ -90,6 +100,9 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+    private val _snackbarNotice = MutableStateFlow<SnackbarNotice?>(null)
+    val snackbarNotice: StateFlow<SnackbarNotice?> = _snackbarNotice.asStateFlow()
+
     private val _pendingApkInstall = MutableStateFlow<FileItem?>(null)
     val pendingApkInstall: StateFlow<FileItem?> = _pendingApkInstall.asStateFlow()
 
@@ -98,6 +111,9 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
 
     init {
         FileOperationService.onOperationFinishedCallback = { refreshAllPanes() }
+        FileOperationService.onTransferCompletedCallback = { isMove, outcomes ->
+            viewModelScope.launch { onTransferCompleted(isMove, outcomes) }
+        }
         viewModelScope.launch {
             val s = container.settingsRepository.settingsFlow.first()
             _dualPaneEnabled.value = s.dualPaneDefault
@@ -515,12 +531,118 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     fun createFolder(paneId: PaneId, name: String) {
         val tab = paneMutable(paneId).value.activeTab
         viewModelScope.launch {
-            if (tab.remoteServer != null) container.remoteFileClient.createDirectory(tab.remoteServer, tab.path, name).fold({ loadPane(paneId); showMessage("Created remote folder") }, { showMessage("Error: ${it.message}") })
-            else container.fileSystemRepository.createFolder(tab.path, name, settings.value.rootExplorerEnabled, settings.value.shizukuEnabled).fold({ loadPane(paneId); showMessage("Created folder $name") }, { showMessage("Error: ${it.message}") })
+            if (tab.remoteServer != null) {
+                container.remoteFileClient.createDirectory(tab.remoteServer, tab.path, name).fold(
+                    { loadPane(paneId); showMessage("Created remote folder") },
+                    { showMessage("Error: ${it.message}") }
+                )
+            } else {
+                container.fileSystemRepository.createFolder(tab.path, name, settings.value.rootExplorerEnabled, settings.value.shizukuEnabled).fold(
+                    { created ->
+                        loadPane(paneId)
+                        val isUndoableLocal = !tab.path.startsWith("content://") && !container.shizukuFileHelper.isRestrictedAndroidPath(created.path)
+                        if (isUndoableLocal) {
+                            container.undoManager.record(
+                                UndoableOperation.Create(created.path, isDirectory = true, expectedSize = 0L, expectedModifiedMs = created.lastModified)
+                            )
+                            showUndoSnackbar("Created folder ${created.name}")
+                        } else {
+                            showMessage("Created folder ${created.name}")
+                        }
+                    },
+                    { showMessage("Error: ${it.message}") }
+                )
+            }
         }
     }
-    fun createFile(paneId: PaneId, name: String) { viewModelScope.launch { container.fileSystemRepository.createFile(paneMutable(paneId).value.activeTab.path, name, shizukuEnabled = settings.value.shizukuEnabled).fold({ loadPane(paneId); showMessage("Created $name") }, { showMessage("Error: ${it.message}") }) } }
-    fun renameItem(paneId: PaneId, item: FileItem, newName: String) { viewModelScope.launch { container.fileSystemRepository.renameItem(item, newName, settings.value.rootExplorerEnabled, settings.value.shizukuEnabled).fold({ loadPane(paneId); showMessage("Renamed to $newName") }, { showMessage("Rename failed: ${it.message}") }) } }
+
+    fun createFile(paneId: PaneId, name: String) {
+        val parentPath = paneMutable(paneId).value.activeTab.path
+        viewModelScope.launch {
+            container.fileSystemRepository.createFile(parentPath, name, shizukuEnabled = settings.value.shizukuEnabled).fold(
+                { created ->
+                    loadPane(paneId)
+                    val isUndoableLocal = !parentPath.startsWith("content://") && !container.shizukuFileHelper.isRestrictedAndroidPath(created.path)
+                    if (isUndoableLocal) {
+                        container.undoManager.record(
+                            UndoableOperation.Create(created.path, isDirectory = false, expectedSize = created.size, expectedModifiedMs = created.lastModified)
+                        )
+                        showUndoSnackbar("Created ${created.name}")
+                    } else {
+                        showMessage("Created ${created.name}")
+                    }
+                },
+                { showMessage("Error: ${it.message}") }
+            )
+        }
+    }
+
+    fun renameItem(paneId: PaneId, item: FileItem, newName: String) {
+        viewModelScope.launch {
+            container.fileSystemRepository.renameItem(item, newName, settings.value.rootExplorerEnabled, settings.value.shizukuEnabled).fold(
+                { renamed ->
+                    loadPane(paneId)
+                    val isUndoableLocal = item.safUri == null && !container.shizukuFileHelper.isRestrictedAndroidPath(item.path)
+                    if (isUndoableLocal) {
+                        val parentDir = File(renamed.path).parentFile?.absolutePath ?: File(item.path).parentFile?.absolutePath.orEmpty()
+                        container.undoManager.record(
+                            UndoableOperation.Rename(
+                                listOf(
+                                    RenameEntry(
+                                        parentDirPath = parentDir,
+                                        oldName = item.name,
+                                        newName = renamed.name,
+                                        isDirectory = renamed.isDirectory,
+                                        expectedSize = renamed.size,
+                                        expectedModifiedMs = renamed.lastModified
+                                    )
+                                )
+                            )
+                        )
+                        showUndoSnackbar("Renamed to ${renamed.name}")
+                    } else {
+                        showMessage("Renamed to ${renamed.name}")
+                    }
+                },
+                { showMessage("Rename failed: ${it.message}") }
+            )
+        }
+    }
+
+    fun applyBatchRename(paneId: PaneId, previews: List<BatchRenamePreview>) {
+        viewModelScope.launch {
+            val entries = withContext(Dispatchers.IO) {
+                val renamedEntries = mutableListOf<RenameEntry>()
+                previews.forEach { p ->
+                    if (p.original.name != p.newName && !container.shizukuFileHelper.isRestrictedAndroidPath(p.original.path)) {
+                        val src = File(p.original.path)
+                        val parent = src.parentFile ?: return@forEach
+                        val dst = File(parent, p.newName)
+                        if (src.exists() && !dst.exists() && src.renameTo(dst)) {
+                            renamedEntries += RenameEntry(
+                                parentDirPath = parent.absolutePath,
+                                oldName = p.original.name,
+                                newName = dst.name,
+                                isDirectory = dst.isDirectory,
+                                expectedSize = if (dst.isFile) dst.length() else 0L,
+                                expectedModifiedMs = dst.lastModified()
+                            )
+                        }
+                    }
+                }
+                renamedEntries
+            }
+            clearSelection(paneId)
+            loadPane(paneId)
+            if (entries.isNotEmpty()) {
+                container.undoManager.record(UndoableOperation.Rename(entries))
+                showUndoSnackbar("Batch renamed ${entries.size} item(s)")
+            } else {
+                showMessage("No items were renamed")
+            }
+        }
+    }
+
     fun deleteItems(paneId: PaneId, items: List<FileItem>, forcePermanent: Boolean = false) {
         val tab = paneMutable(paneId).value.activeTab
         viewModelScope.launch {
@@ -529,13 +651,23 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
                 clearSelection(paneId); loadPane(paneId); showMessage("Deleted $ok remote item(s)")
             } else {
                 val useBin = settings.value.useRecycleBin && !forcePermanent
-                container.fileSystemRepository.deleteItems(items, useBin, settings.value.rootExplorerEnabled, settings.value.shizukuEnabled).fold(
-                    { c -> clearSelection(paneId); refreshAllPanes(); showMessage(if (useBin) "Moved $c item(s) to Recycle Bin" else "Deleted $c item(s)") },
+                container.fileSystemRepository.deleteItemsDetailed(items, useBin, settings.value.rootExplorerEnabled, settings.value.shizukuEnabled).fold(
+                    { outcome ->
+                        clearSelection(paneId)
+                        refreshAllPanes()
+                        if (outcome.recycledItems.isNotEmpty()) {
+                            container.undoManager.record(UndoableOperation.RecycleDelete(outcome.recycledItems))
+                            showUndoSnackbar("Moved ${outcome.totalDeleted} item(s) to Recycle Bin")
+                        } else {
+                            showMessage("Permanently deleted ${outcome.totalDeleted} item(s)")
+                        }
+                    },
                     { showMessage("Delete failed: ${it.message}") }
                 )
             }
         }
     }
+
     fun createArchiveFromSelection(paneId: PaneId, items: List<FileItem>, archiveName: String, format: ArchiveFormat, password: String?) {
         val parent = paneMutable(paneId).value.activeTab.path
         viewModelScope.launch {
@@ -545,19 +677,146 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
                 .fold({ clearSelection(paneId); refreshAllPanes(); showMessage("Created ${it.name}") }, { showMessage(it.message ?: "Archive creation failed") })
         }
     }
+
     fun extractArchive(paneId: PaneId, archivePath: String, extractToSubfolder: Boolean, password: String? = null, selectedInternalPaths: Set<String>? = null) {
         val af = File(archivePath); val parent = af.parentFile ?: File(primaryRoot)
         val dest = if (extractToSubfolder) File(parent, af.nameWithoutExtension) else parent
         viewModelScope.launch {
             showMessage("Extracting ${af.name}...")
+            val beforeSnapshot = withContext(Dispatchers.IO) {
+                dest.exists() to dest.list()?.toSet().orEmpty()
+            }
             container.archiveManager.extractArchive(af, dest, password?.ifBlank { null }, selectedInternalPaths).fold(
-                { refreshAllPanes(); showMessage("Extracted to ${dest.name}") },
+                {
+                    val entries = withContext(Dispatchers.IO) {
+                        collectExtractedEntries(dest, extractToSubfolder, beforeSnapshot.first, beforeSnapshot.second)
+                    }
+                    refreshAllPanes()
+                    if (entries.isNotEmpty()) {
+                        val redoFn: (suspend () -> List<ExtractEntry>)? = if (password.isNullOrBlank()) {
+                            suspend {
+                                val preExisted = dest.exists()
+                                val preNames = dest.list()?.toSet().orEmpty()
+                                container.archiveManager.extractArchive(af, dest, null, selectedInternalPaths).getOrThrow()
+                                collectExtractedEntries(dest, extractToSubfolder, preExisted, preNames)
+                            }
+                        } else null
+                        container.undoManager.record(
+                            UndoableOperation.Extract(
+                                archivePath = archivePath,
+                                destinationDir = dest.absolutePath,
+                                extractToSubfolder = extractToSubfolder,
+                                entries = entries,
+                                redoExtractor = redoFn
+                            )
+                        )
+                        showUndoSnackbar("Extracted to ${dest.name}")
+                    } else {
+                        showMessage("Extracted to ${dest.name}")
+                    }
+                },
                 { err ->
                     val m = err.message ?: "Extraction failed"
                     if (m.contains("password", true) || m.contains("encrypt", true)) _pendingArchivePassword.value = PendingArchivePrompt(archivePath, paneId, true, dest.absolutePath)
                     showMessage(m)
                 }
             )
+        }
+    }
+
+    private fun collectExtractedEntries(
+        dest: File,
+        extractToSubfolder: Boolean,
+        destExistedBefore: Boolean,
+        beforeNames: Set<String>
+    ): List<ExtractEntry> {
+        if (extractToSubfolder && !destExistedBefore && dest.exists()) {
+            return listOf(
+                ExtractEntry(
+                    targetPath = dest.absolutePath,
+                    isDirectory = true,
+                    expectedSize = 0L,
+                    expectedModifiedMs = dest.lastModified()
+                )
+            )
+        }
+        return dest.listFiles()
+            ?.filter { it.name !in beforeNames }
+            ?.map { f ->
+                ExtractEntry(
+                    targetPath = f.absolutePath,
+                    isDirectory = f.isDirectory,
+                    expectedSize = if (f.isFile) f.length() else 0L,
+                    expectedModifiedMs = f.lastModified()
+                )
+            }.orEmpty()
+    }
+
+    private suspend fun onTransferCompleted(isMove: Boolean, outcomes: List<TransferOutcome>) {
+        val reversible = outcomes.filter { !it.skipped && !it.replacedExisting && !it.usesShizuku }
+        if (reversible.isEmpty()) {
+            val doneCount = outcomes.count { !it.skipped }
+            if (doneCount > 0) {
+                showMessage(if (isMove) "Moved $doneCount item(s)" else "Copied $doneCount item(s)")
+            }
+            return
+        }
+        if (isMove) {
+            val entries = reversible.map {
+                MoveEntry(
+                    originalPath = it.sourcePath,
+                    destinationPath = it.targetPath,
+                    isDirectory = it.isDirectory,
+                    expectedSize = it.size,
+                    expectedModifiedMs = it.lastModified
+                )
+            }
+            container.undoManager.record(UndoableOperation.Move(entries))
+            showUndoSnackbar(if (entries.size == 1) "Moved ${File(entries.first().destinationPath).name}" else "Moved ${entries.size} item(s)")
+        } else {
+            val entries = reversible.map {
+                CopyEntry(
+                    sourcePath = it.sourcePath,
+                    targetPath = it.targetPath,
+                    isDirectory = it.isDirectory,
+                    expectedSize = it.size,
+                    expectedModifiedMs = it.lastModified
+                )
+            }
+            container.undoManager.record(UndoableOperation.Copy(entries))
+            showUndoSnackbar(if (entries.size == 1) "Copied ${File(entries.first().targetPath).name}" else "Copied ${entries.size} item(s)")
+        }
+    }
+
+    fun undoLastOperation() {
+        viewModelScope.launch {
+            when (val res = container.undoManager.undo()) {
+                is UndoActionResult.Success -> {
+                    refreshAllPanes()
+                    showMessage(res.message)
+                }
+                is UndoActionResult.Conflict -> {
+                    refreshAllPanes()
+                    showMessage(res.message)
+                }
+                is UndoActionResult.Empty -> showMessage(res.message)
+            }
+        }
+    }
+
+    fun redoLastOperation() {
+        viewModelScope.launch {
+            when (val res = container.undoManager.redo()) {
+                is UndoActionResult.Success -> {
+                    refreshAllPanes()
+                    showMessage(res.message)
+                }
+                is UndoActionResult.Conflict -> {
+                    refreshAllPanes()
+                    showMessage(res.message)
+                }
+                is UndoActionResult.Empty -> showMessage(res.message)
+            }
         }
     }
     fun submitArchivePassword(password: String) {
@@ -692,8 +951,33 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     }
 
     fun loadRecents() { viewModelScope.launch { _recentItems.value = container.fileSystemRepository.getRecentFiles(80, fileTags.value) } }
-    fun showMessage(msg: String) { _snackbarMessage.value = msg }
+    fun showMessage(msg: String) {
+        _snackbarMessage.value = msg
+        _snackbarNotice.value = SnackbarNotice(message = msg)
+    }
+
+    fun showUndoSnackbar(msg: String) {
+        _snackbarMessage.value = msg
+        _snackbarNotice.value = SnackbarNotice(
+            message = msg,
+            actionLabel = "Undo",
+            isUndoAction = true,
+            durationMs = UNDO_SNACKBAR_DURATION_MS
+        )
+    }
+
     fun consumeMessage() { _snackbarMessage.value = null }
+    fun consumeSnackbarNotice(id: String) {
+        if (_snackbarNotice.value?.id == id) {
+            _snackbarNotice.value = null
+            _snackbarMessage.value = null
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        FileOperationService.onTransferCompletedCallback = null
+    }
 
     private fun replaceActiveTab(paneId: PaneId, updatedTab: BrowserTab) {
         paneMutable(paneId).update { s -> val next = s.tabs.toMutableList(); next[s.activeTabIndex] = updatedTab; s.copy(tabs = next, selectedPaths = emptySet()) }
@@ -709,5 +993,9 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T = MainViewModel(container) as T
+    }
+
+    companion object {
+        const val UNDO_SNACKBAR_DURATION_MS = 8_000L
     }
 }

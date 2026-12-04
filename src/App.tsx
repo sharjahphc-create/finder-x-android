@@ -74,7 +74,7 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
   {
     id: 'core-data',
     title: 'Core App, Models, Storage, Shizuku & Preferences',
-    badge: '19 files',
+    badge: '21 files',
     icon: <HardDrive className="w-4 h-4 text-[#34C759]" />,
     files: [
       'app/src/main/aidl/com/finderx/app/data/local/IShizukuFileService.aidl',
@@ -96,6 +96,8 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
       'app/src/main/java/com/finderx/app/data/local/ShizukuFileHelper.kt',
       'app/src/main/java/com/finderx/app/data/local/ShizukuFileUserService.kt',
       'app/src/main/java/com/finderx/app/data/local/StorageAnalyzer.kt',
+      'app/src/main/java/com/finderx/app/data/local/UndoManager.kt',
+      'app/src/test/java/com/finderx/app/data/local/UndoManagerTest.kt',
     ],
   },
   {
@@ -267,7 +269,7 @@ export default function App() {
               className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-[#007AFF] hover:bg-[#0066D6] text-white text-xs font-semibold shadow-sm transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Download GitHub ZIP (179 KB)</span>
+              <span>Download GitHub ZIP (189 KB)</span>
             </a>
           </div>
         </header>

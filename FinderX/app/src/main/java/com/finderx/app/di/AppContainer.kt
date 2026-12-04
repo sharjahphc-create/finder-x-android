@@ -8,6 +8,7 @@ import com.finderx.app.data.local.RootShellHelper
 import com.finderx.app.data.local.SafFileHelper
 import com.finderx.app.data.local.ShizukuFileHelper
 import com.finderx.app.data.local.StorageAnalyzer
+import com.finderx.app.data.local.UndoManager
 import com.finderx.app.data.network.FtpServerEngine
 import com.finderx.app.data.network.RemoteFileClient
 import com.finderx.app.data.network.WebFsServerEngine
@@ -25,6 +26,7 @@ class AppContainer(val appContext: Context) {
     val safFileHelper = SafFileHelper(appContext)
     val shizukuFileHelper = ShizukuFileHelper(appContext)
     val recycleBinManager = RecycleBinManager(appContext)
+    val undoManager = UndoManager(recycleBinManager)
     val fileSystemRepository = FileSystemRepository(appContext, safFileHelper, rootShellHelper, shizukuFileHelper, recycleBinManager)
     val storageAnalyzer = StorageAnalyzer(appContext)
     val archiveManager = ArchiveManager()

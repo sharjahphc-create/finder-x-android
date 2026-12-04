@@ -16,6 +16,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ContentPaste
@@ -48,6 +50,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.finderx.app.data.local.UndoState
 import com.finderx.app.data.model.SortField
 import com.finderx.app.data.model.SortOrder
 import com.finderx.app.data.model.ViewMode
@@ -57,7 +60,11 @@ import com.finderx.app.ui.theme.LocalFinderColors
 fun FinderTopBar(
     title: String, showMenuButton: Boolean, canGoBack: Boolean, canGoForward: Boolean,
     viewMode: ViewMode, dualPaneEnabled: Boolean, showHiddenFiles: Boolean, hasClipboard: Boolean,
-    sortField: SortField, sortOrder: SortOrder, folderIconScale: Float = 1.0f, onToggleSidebar: () -> Unit,
+    sortField: SortField, sortOrder: SortOrder, folderIconScale: Float = 1.0f,
+    undoState: UndoState = UndoState(),
+    onUndo: () -> Unit = {},
+    onRedo: () -> Unit = {},
+    onToggleSidebar: () -> Unit,
     onBack: () -> Unit, onForward: () -> Unit, onViewModeChange: (ViewMode) -> Unit,
     onToggleDualPane: () -> Unit, onOpenSearch: () -> Unit, onCreateNew: () -> Unit,
     onPaste: () -> Unit, onToggleHidden: () -> Unit, onSortChange: (SortField, SortOrder) -> Unit,
@@ -66,6 +73,7 @@ fun FinderTopBar(
 ) {
     val finderColors = LocalFinderColors.current
     var showOverflow by remember { mutableStateOf(false) }
+    var showEditMenu by remember { mutableStateOf(false) }
 
     Row(
         modifier = Modifier.fillMaxWidth().background(finderColors.chromeSurface).padding(horizontal = 10.dp, vertical = 8.dp),
@@ -79,6 +87,38 @@ fun FinderTopBar(
         IconButton(onClick = onForward, enabled = canGoForward, modifier = Modifier.size(32.dp)) { Icon(Icons.AutoMirrored.Outlined.ArrowForward, "Forward", modifier = Modifier.size(18.dp)) }
         Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 6.dp))
 
+        if (!showMenuButton) {
+            Box {
+                TextButton(onClick = { showEditMenu = true }) {
+                    Text("Edit", fontWeight = FontWeight.Medium)
+                }
+                DropdownMenu(expanded = showEditMenu, onDismissRequest = { showEditMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text(if (undoState.undoLabel != null) "Undo ${undoState.undoLabel}" else "Undo") },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Undo, null) },
+                        trailingIcon = { Text("Ctrl+Z", style = MaterialTheme.typography.labelSmall, color = finderColors.secondaryText) },
+                        enabled = undoState.canUndo,
+                        onClick = { showEditMenu = false; onUndo() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (undoState.redoLabel != null) "Redo ${undoState.redoLabel}" else "Redo") },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Redo, null) },
+                        trailingIcon = { Text("Ctrl+Shift+Z", style = MaterialTheme.typography.labelSmall, color = finderColors.secondaryText) },
+                        enabled = undoState.canRedo,
+                        onClick = { showEditMenu = false; onRedo() }
+                    )
+                    if (hasClipboard) {
+                        HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
+                        DropdownMenuItem(
+                            text = { Text("Paste") },
+                            leadingIcon = { Icon(Icons.Outlined.ContentPaste, null) },
+                            onClick = { showEditMenu = false; onPaste() }
+                        )
+                    }
+                }
+            }
+        }
+
         SegmentedViewControl(viewMode, onViewModeChange)
         Spacer(Modifier.width(4.dp))
         IconButton(onClick = onToggleDualPane, modifier = Modifier.size(34.dp)) {
@@ -91,6 +131,27 @@ fun FinderTopBar(
         Box {
             IconButton(onClick = { showOverflow = true }, modifier = Modifier.size(34.dp)) { Icon(Icons.Outlined.MoreVert, "More", modifier = Modifier.size(19.dp)) }
             DropdownMenu(expanded = showOverflow, onDismissRequest = { showOverflow = false }) {
+                Text(
+                    text = "Edit",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = finderColors.secondaryText,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+                DropdownMenuItem(
+                    text = { Text(if (undoState.undoLabel != null) "Undo ${undoState.undoLabel}" else "Undo") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Undo, null) },
+                    trailingIcon = { Text("Ctrl+Z", style = MaterialTheme.typography.labelSmall, color = finderColors.secondaryText) },
+                    enabled = undoState.canUndo,
+                    onClick = { showOverflow = false; onUndo() }
+                )
+                DropdownMenuItem(
+                    text = { Text(if (undoState.redoLabel != null) "Redo ${undoState.redoLabel}" else "Redo") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Redo, null) },
+                    trailingIcon = { Text("Ctrl+Shift+Z", style = MaterialTheme.typography.labelSmall, color = finderColors.secondaryText) },
+                    enabled = undoState.canRedo,
+                    onClick = { showOverflow = false; onRedo() }
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = finderColors.hairline)
                 DropdownMenuItem(text = { Text(if (showHiddenFiles) "Hide Hidden Files" else "Show Hidden Files") }, leadingIcon = { Icon(if (showHiddenFiles) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, null) }, onClick = { showOverflow = false; onToggleHidden() })
                 DropdownMenuItem(text = { Text("Bookmark This Folder") }, onClick = { showOverflow = false; onBookmarkCurrent() })
                 DropdownMenuItem(text = { Text("Refresh") }, onClick = { showOverflow = false; onRefresh() })

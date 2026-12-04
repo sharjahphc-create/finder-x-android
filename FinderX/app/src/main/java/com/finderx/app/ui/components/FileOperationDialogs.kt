@@ -132,6 +132,20 @@ fun ConfirmDeleteDialog(
                     if (items.size == 1) "\"${items.first().name}\" will be ${if (permanent) "permanently removed" else "moved to Recycle Bin"}."
                     else "${items.size} selected items will be ${if (permanent) "permanently removed" else "moved to Recycle Bin"}."
                 )
+                if (permanent) {
+                    Text(
+                        "Permanent deletes cannot be undone.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFFF3B30)
+                    )
+                } else {
+                    Text(
+                        "Items moved to Recycle Bin can be undone or restored.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 if (useRecycleBin) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = permanent, onCheckedChange = { permanent = it })
@@ -142,7 +156,7 @@ fun ConfirmDeleteDialog(
         },
         confirmButton = {
             TextButton(onClick = { onConfirm(permanent); onDismiss() }) {
-                Text("Delete", color = Color(0xFFFF3B30))
+                Text(if (permanent) "Delete Forever" else "Move to Bin", color = Color(0xFFFF3B30))
             }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
