@@ -158,6 +158,7 @@ fun MainFinderScreen(
     val incomingFileRequest by viewModel.incomingFileRequest.collectAsState()
     val pendingNewConnection by viewModel.pendingNewConnection.collectAsState()
     val pendingDropRequest by viewModel.pendingDropRequest.collectAsState()
+    val organizeDownloadsState by viewModel.organizeDownloadsState.collectAsState()
     val wifiSharePreferReceive by viewModel.wifiSharePreferReceive.collectAsState()
     val ftpState by viewModel.container.ftpServerEngine.state.collectAsState()
     val webFsState by viewModel.container.webFsServerEngine.state.collectAsState()
@@ -604,7 +605,11 @@ fun MainFinderScreen(
                                     onBack = {
                                         viewModel.selectSection(if (isTv) AppSection.TV_HOME else AppSection.FILES)
                                     },
-                                    onOpenFile = { viewModel.openFileFromPath(it.path) }
+                                    onOpenFile = { viewModel.openFileFromPath(it.path) },
+                                    organizeState = organizeDownloadsState,
+                                    onPrepareOrganize = { viewModel.prepareOrganizePlan() },
+                                    onConfirmOrganize = { viewModel.confirmOrganize(it) },
+                                    onDismissOrganize = { viewModel.cancelOrganizePlan() }
                                 )
                                 AppSection.TAG_FILTER -> SimpleFileCollectionScreen(
                                     title = "${tagFilter.tagColor?.label ?: "Tagged"} Files",

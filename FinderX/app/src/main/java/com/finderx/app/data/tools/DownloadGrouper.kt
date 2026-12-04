@@ -13,18 +13,32 @@ object DownloadGrouper {
 
     private val INCOMPLETE_SUFFIXES = listOf(".crdownload", ".part", ".tmp", ".download")
 
+    val CATEGORY_SUBDIRECTORIES = listOf(
+        "Documents/PDF",
+        "Documents/Word",
+        "Documents/Excel",
+        "Documents/PowerPoint",
+        "Documents/eBooks",
+        "Documents/Text",
+        "Images",
+        "Videos",
+        "Audio",
+        "Archives",
+        "APKs"
+    )
+
     suspend fun scanDownloads(
         downloadsDir: File = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
     ): Map<DownloadGroup, List<FileItem>> = withContext(Dispatchers.IO) {
-        val rawFiles = downloadsDir.listFiles() ?: return@withContext emptyMap()
+        if (!downloadsDir.exists() || !downloadsDir.isDirectory) return@withContext emptyMap()
         val grouped = LinkedHashMap<DownloadGroup, MutableList<FileItem>>()
 
-        for (file in rawFiles) {
-            if (!file.isFile) continue
+        fun processFile(file: File) {
+            if (!file.isFile) return
             val name = file.name
-            if (file.isHidden || name.startsWith(".")) continue
+            if (file.isHidden || name.startsWith(".")) return
             val lowerName = name.lowercase(Locale.ROOT)
-            if (INCOMPLETE_SUFFIXES.any { lowerName.endsWith(it) }) continue
+            if (INCOMPLETE_SUFFIXES.any { lowerName.endsWith(it) }) return
 
             val ext = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
             val size = file.length()
@@ -41,6 +55,25 @@ object DownloadGrouper {
             )
             val group = classifyDownloadGroup(ext, size)
             grouped.getOrPut(group) { mutableListOf() }.add(item)
+        }
+
+        // 1. Scan direct files in downloadsDir (no subfolders)
+        downloadsDir.listFiles()?.forEach { file ->
+            if (file.isFile) {
+                processFile(file)
+            }
+        }
+
+        // 2. Scan files inside category folders created above (Download/Documents/PDF, Download/Images, etc.)
+        for (subPath in CATEGORY_SUBDIRECTORIES) {
+            val subFolder = File(downloadsDir, subPath)
+            if (subFolder.isDirectory) {
+                subFolder.listFiles()?.forEach { file ->
+                    if (file.isFile) {
+                        processFile(file)
+                    }
+                }
+            }
         }
 
         grouped.mapValues { (_, list) ->

@@ -19,10 +19,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -30,6 +33,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,6 +55,9 @@ import com.finderx.app.data.model.FileCategory
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.formatFileSize
 import com.finderx.app.data.tools.DownloadGrouper
+import com.finderx.app.data.tools.DownloadOrganizer
+import com.finderx.app.data.tools.OrganizeDownloadsState
+import com.finderx.app.data.tools.OrganizePlan
 import com.finderx.app.ui.icons.FinderItemIcon
 import com.finderx.app.ui.icons.OriginalFileGlyph
 import com.finderx.app.ui.icons.OriginalFolderGlyph
@@ -86,7 +93,11 @@ private val DOCUMENT_SUB_GROUPS = listOf(
 @Composable
 fun DownloadsByTypeScreen(
     onBack: () -> Unit,
-    onOpenFile: (FileItem) -> Unit
+    onOpenFile: (FileItem) -> Unit,
+    organizeState: OrganizeDownloadsState = OrganizeDownloadsState.Idle,
+    onPrepareOrganize: () -> Unit = {},
+    onConfirmOrganize: (OrganizePlan) -> Unit = {},
+    onDismissOrganize: () -> Unit = {}
 ) {
     val finderColors = LocalFinderColors.current
     val isTv = LocalIsTv.current
@@ -110,6 +121,13 @@ fun DownloadsByTypeScreen(
         isLoading = false
     }
 
+    // Refresh when organizing completes
+    LaunchedEffect(organizeState) {
+        if (organizeState is OrganizeDownloadsState.Done) {
+            reload()
+        }
+    }
+
     val totalFileCount = remember(groupedDownloads) {
         groupedDownloads.values.sumOf { it.size }
     }
@@ -118,7 +136,7 @@ fun DownloadsByTypeScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Top bar titled "Downloads by type" with a back button
+        // Top bar titled "Downloads by type" with a back button and Organize button
         Surface(
             color = finderColors.chromeSurface,
             tonalElevation = 0.dp
@@ -153,7 +171,7 @@ fun DownloadsByTypeScreen(
                     )
                     if (!isLoading && totalFileCount > 0) {
                         Text(
-                            text = "$totalFileCount ${if (totalFileCount == 1) "file" else "files"} • ${formatFileSize(totalByteSize)} (read-only view)",
+                            text = "$totalFileCount ${if (totalFileCount == 1) "file" else "files"} • ${formatFileSize(totalByteSize)}",
                             style = MaterialTheme.typography.bodySmall,
                             color = finderColors.secondaryText,
                             maxLines = 1,
@@ -161,6 +179,33 @@ fun DownloadsByTypeScreen(
                         )
                     }
                 }
+
+                // "Organize now" button
+                Button(
+                    onClick = onPrepareOrganize,
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier.tvFocusRing(
+                        shape = RoundedCornerShape(8.dp),
+                        area = TvFocusArea.CONTENT,
+                        focusKey = "downloads_organize_now"
+                    )
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Organize now",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+
+                Spacer(Modifier.width(6.dp))
+
                 IconButton(
                     onClick = { reload() },
                     enabled = !isLoading,
@@ -377,6 +422,114 @@ fun DownloadsByTypeScreen(
                 }
             }
         }
+    }
+
+    // Organize Preview & Confirmation Dialog
+    when (organizeState) {
+        is OrganizeDownloadsState.Previewing -> {
+            val plan = organizeState.plan
+            if (plan.isEmpty) {
+                AlertDialog(
+                    onDismissRequest = onDismissOrganize,
+                    title = { Text("Organize Downloads") },
+                    text = { Text("Nothing to organize. All loose files are already organized or in the Other category.") },
+                    confirmButton = {
+                        TextButton(
+                            onClick = onDismissOrganize,
+                            modifier = Modifier.tvFocusRing(
+                                shape = RoundedCornerShape(8.dp),
+                                area = TvFocusArea.CONTENT,
+                                focusKey = "dl_org_empty_ok"
+                            )
+                        ) {
+                            Text("OK")
+                        }
+                    }
+                )
+            } else {
+                AlertDialog(
+                    onDismissRequest = onDismissOrganize,
+                    title = { Text("Organize Downloads") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = "Move ${plan.items.size} loose files into category folders:",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    plan.summary.forEach { (group, count) ->
+                                        val dest = DownloadOrganizer.FOLDER_MAPPINGS[group] ?: group.label
+                                        Text(
+                                            text = "${group.label}: $count ${if (count == 1) "file" else "files"} -> $dest",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = "Files will be moved. You can undo this.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = { onConfirmOrganize(plan) },
+                            modifier = Modifier.tvFocusRing(
+                                shape = RoundedCornerShape(8.dp),
+                                area = TvFocusArea.CONTENT,
+                                focusKey = "dl_org_confirm"
+                            )
+                        ) {
+                            Text("Organize")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = onDismissOrganize,
+                            modifier = Modifier.tvFocusRing(
+                                shape = RoundedCornerShape(8.dp),
+                                area = TvFocusArea.CONTENT,
+                                focusKey = "dl_org_cancel"
+                            )
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
+        }
+
+        is OrganizeDownloadsState.Running -> {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text("Organizing Downloads...") },
+                text = {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                    ) {
+                        CircularProgressIndicator()
+                        Text(
+                            text = "Moving ${organizeState.processed} of ${organizeState.total} files...",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                },
+                confirmButton = {}
+            )
+        }
+
+        else -> { /* Idle or Done */ }
     }
 }
 

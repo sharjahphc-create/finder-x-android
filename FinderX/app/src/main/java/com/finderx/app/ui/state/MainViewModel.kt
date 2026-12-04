@@ -42,7 +42,10 @@ import com.finderx.app.data.network.ShareQueueItem
 import com.finderx.app.data.network.WifiShareState
 import com.finderx.app.data.tools.ApkSafetyValidator
 import com.finderx.app.data.tools.BundleValidationResult
+import com.finderx.app.data.tools.DownloadOrganizer
 import com.finderx.app.data.tools.LocalApkFileInfo
+import com.finderx.app.data.tools.OrganizeDownloadsState
+import com.finderx.app.data.tools.OrganizePlan
 import com.finderx.app.di.AppContainer
 import com.finderx.app.service.ApkInstallResultReceiver
 import com.finderx.app.service.FileOperationService
@@ -155,6 +158,9 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
 
     private val _pendingDropRequest = MutableStateFlow<PendingDropRequest?>(null)
     val pendingDropRequest: StateFlow<PendingDropRequest?> = _pendingDropRequest.asStateFlow()
+
+    private val _organizeDownloadsState = MutableStateFlow<OrganizeDownloadsState>(OrganizeDownloadsState.Idle)
+    val organizeDownloadsState: StateFlow<OrganizeDownloadsState> = _organizeDownloadsState.asStateFlow()
 
     init {
         FileOperationService.onOperationFinishedCallback = { refreshAllPanes() }
@@ -1821,6 +1827,41 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
             _snackbarNotice.value = null
             _snackbarMessage.value = null
         }
+    }
+
+    fun prepareOrganizePlan() {
+        viewModelScope.launch {
+            val plan = DownloadOrganizer.buildPlan()
+            _organizeDownloadsState.value = OrganizeDownloadsState.Previewing(plan)
+        }
+    }
+
+    fun confirmOrganize(plan: OrganizePlan) {
+        if (plan.items.isEmpty()) {
+            _organizeDownloadsState.value = OrganizeDownloadsState.Idle
+            showMessage("Nothing to organize")
+            return
+        }
+        viewModelScope.launch {
+            _organizeDownloadsState.value = OrganizeDownloadsState.Running(0, plan.items.size)
+            val entries = DownloadOrganizer.applyPlan(plan, context = container.appContext) { done, total ->
+                _organizeDownloadsState.value = OrganizeDownloadsState.Running(done, total)
+            }
+            _organizeDownloadsState.value = OrganizeDownloadsState.Done(entries.size)
+            if (entries.isNotEmpty()) {
+                container.undoManager.record(UndoableOperation.Move(entries))
+                showUndoSnackbar(if (entries.size == 1) "Moved 1 file" else "Moved ${entries.size} files")
+                refreshAllPanes()
+            } else {
+                showMessage("No files were moved")
+            }
+            delay(500)
+            _organizeDownloadsState.value = OrganizeDownloadsState.Idle
+        }
+    }
+
+    fun cancelOrganizePlan() {
+        _organizeDownloadsState.value = OrganizeDownloadsState.Idle
     }
 
     override fun onCleared() {
