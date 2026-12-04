@@ -2,13 +2,15 @@ package com.finderx.app.ui.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -20,6 +22,8 @@ import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.LinkOff
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -51,13 +55,18 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Column
 import com.finderx.app.data.model.CloudAccount
 import com.finderx.app.data.model.CloudProviderType
 import com.finderx.app.data.model.NetworkProtocol
 import com.finderx.app.data.model.SavedServer
 import com.finderx.app.data.model.formatFileSize
+import com.finderx.app.data.network.ParsedServer
 import com.finderx.app.data.network.RemoteFileClient
+import com.finderx.app.data.network.isLocalOrPrivateAddress
+import com.finderx.app.data.network.parseServerUrl
 import com.finderx.app.data.preferences.SecureCredentialStore
+import com.finderx.app.ui.components.rememberQrScanner
 import com.finderx.app.ui.theme.LocalFinderColors
 import com.finderx.app.ui.tv.TvFocusArea
 import com.finderx.app.ui.tv.tvDialogInitialFocus
@@ -83,10 +92,28 @@ fun NetworkClientScreen(
     val scope = rememberCoroutineScope()
     val servers by credentialStore.servers.collectAsState()
     var showAddDialog by remember { mutableStateOf(false) }
+    var initialParsedServer by remember { mutableStateOf<ParsedServer?>(null) }
     val btnShape = RoundedCornerShape(8.dp)
+
+    val launchOuterQrScanner = rememberQrScanner(
+        prompt = "Scan Server QR Code",
+        onResult = { contents ->
+            parseServerUrl(contents).fold(
+                onSuccess = { parsed ->
+                    initialParsedServer = parsed
+                    showAddDialog = true
+                },
+                onFailure = { err ->
+                    onMessage("Not a valid server QR code: ${err.message ?: "Invalid format"}")
+                }
+            )
+        },
+        onMessage = onMessage
+    )
 
     LaunchedEffect(openAddDialogRequest) {
         if (openAddDialogRequest) {
+            initialParsedServer = null
             showAddDialog = true
             onAddDialogRequestConsumed()
         }
@@ -104,12 +131,26 @@ fun NetworkClientScreen(
                 Text("Network Connections", style = MaterialTheme.typography.headlineMedium)
                 Text("FTP, FTPS, SFTP, SMB/CIFS & WebDAV • Credentials encrypted", style = MaterialTheme.typography.bodySmall, color = finderColors.secondaryText)
             }
-            Button(
-                onClick = { showAddDialog = true },
-                modifier = Modifier.tvFocusRing(btnShape, area = TvFocusArea.CONTENT, focusKey = "net_add")
-            ) {
-                Icon(Icons.Outlined.Add, null)
-                Text("Add Server")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(
+                    onClick = launchOuterQrScanner,
+                    modifier = Modifier.tvFocusRing(btnShape, area = TvFocusArea.CONTENT, focusKey = "net_scan_qr")
+                ) {
+                    Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Scan QR")
+                }
+                Button(
+                    onClick = {
+                        initialParsedServer = null
+                        showAddDialog = true
+                    },
+                    modifier = Modifier.tvFocusRing(btnShape, area = TvFocusArea.CONTENT, focusKey = "net_add")
+                ) {
+                    Icon(Icons.Outlined.Add, null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Add Server")
+                }
             }
         }
 
@@ -264,37 +305,108 @@ fun NetworkClientScreen(
 
     if (showAddDialog) {
         AddNetworkServerDialog(
-            onDismiss = { showAddDialog = false },
+            initial = initialParsedServer,
+            onDismiss = {
+                showAddDialog = false
+                initialParsedServer = null
+            },
             onSave = { srv ->
                 credentialStore.saveServer(srv)
                 showAddDialog = false
+                initialParsedServer = null
                 onMessage("Saved ${srv.displayName} (credentials encrypted)")
-            }
+            },
+            onScanMessage = onMessage
         )
     }
 }
 
 @Composable
 private fun AddNetworkServerDialog(
+    initial: ParsedServer? = null,
     onDismiss: () -> Unit,
-    onSave: (SavedServer) -> Unit
+    onSave: (SavedServer) -> Unit,
+    onScanMessage: (String) -> Unit = {}
 ) {
-    var name by remember { mutableStateOf("") }
-    var protocol by remember { mutableStateOf(NetworkProtocol.SFTP) }
-    var host by remember { mutableStateOf("") }
-    var port by remember { mutableStateOf(NetworkProtocol.SFTP.defaultPort.toString()) }
-    var username by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var basePath by remember { mutableStateOf("/") }
-    var smbDomain by remember { mutableStateOf("") }
-    var useHttps by remember { mutableStateOf(false) }
+    var name by remember(initial) { mutableStateOf(initial?.displayName ?: "") }
+    var protocol by remember(initial) { mutableStateOf(initial?.protocol ?: NetworkProtocol.SFTP) }
+    var host by remember(initial) { mutableStateOf(initial?.host ?: "") }
+    var port by remember(initial) { mutableStateOf(initial?.port?.toString() ?: NetworkProtocol.SFTP.defaultPort.toString()) }
+    var username by remember(initial) { mutableStateOf(initial?.username ?: "") }
+    var password by remember(initial) { mutableStateOf(initial?.password ?: "") }
+    var basePath by remember(initial) { mutableStateOf(initial?.basePath ?: "/") }
+    var smbDomain by remember(initial) { mutableStateOf("") }
+    var useHttps by remember(initial) { mutableStateOf(initial?.useHttps ?: false) }
+    var wasScannedWithoutPassword by remember(initial) { mutableStateOf(initial != null && initial.password.isEmpty()) }
     val shape = RoundedCornerShape(8.dp)
+
+    val launchInnerQrScanner = rememberQrScanner(
+        prompt = "Scan Server QR Code",
+        onResult = { contents ->
+            parseServerUrl(contents).fold(
+                onSuccess = { parsed ->
+                    name = parsed.displayName
+                    protocol = parsed.protocol
+                    host = parsed.host
+                    port = parsed.port.toString()
+                    username = parsed.username
+                    password = parsed.password
+                    basePath = parsed.basePath
+                    useHttps = parsed.useHttps
+                    wasScannedWithoutPassword = parsed.password.isEmpty()
+                },
+                onFailure = { err ->
+                    onScanMessage("Not a valid server QR code: ${err.message ?: "Invalid format"}")
+                }
+            )
+        },
+        onMessage = onScanMessage
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add Network Server") },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Add Network Server", modifier = Modifier.weight(1f))
+                OutlinedButton(
+                    onClick = launchInnerQrScanner,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier.tvFocusRing(shape, area = TvFocusArea.CONTENT, focusKey = "net_dlg_scan_qr")
+                ) {
+                    Icon(Icons.Outlined.QrCodeScanner, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Scan QR", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (host.isNotBlank() && !isLocalOrPrivateAddress(host)) {
+                    Surface(
+                        shape = shape,
+                        color = Color(0xFFFF9500).copy(alpha = 0.12f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Outlined.WarningAmber, null, tint = Color(0xFFFF9500), modifier = Modifier.size(18.dp))
+                            Text(
+                                "This address is not on your local network. Only continue if you trust it.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFFFF9500),
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     NetworkProtocol.entries.forEach { p ->
                         FilterChip(
@@ -349,8 +461,19 @@ private fun AddNetworkServerDialog(
                 )
                 OutlinedTextField(
                     value = password,
-                    onValueChange = { password = it },
+                    onValueChange = {
+                        password = it
+                        if (it.isNotEmpty()) wasScannedWithoutPassword = false
+                    },
                     label = { Text("Password") },
+                    supportingText = if (wasScannedWithoutPassword && password.isEmpty()) {
+                        {
+                            Text(
+                                "The QR code does not include a password. Enter it to connect.",
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    } else null,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                     singleLine = true,

@@ -75,7 +75,7 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
   {
     id: 'core-data',
     title: 'Core App, Models, Storage, Shizuku & Preferences',
-    badge: '24 files',
+    badge: '25 files',
     icon: <HardDrive className="w-4 h-4 text-[#34C759]" />,
     files: [
       'app/src/main/aidl/com/finderx/app/data/local/IShizukuFileService.aidl',
@@ -89,6 +89,7 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
       'app/src/main/java/com/finderx/app/data/model/SettingsModels.kt',
       'app/src/main/java/com/finderx/app/data/model/StorageModels.kt',
       'app/src/main/java/com/finderx/app/data/model/ToolModels.kt',
+      'app/src/test/java/com/finderx/app/data/model/DownloadGroupTest.kt',
       'app/src/main/java/com/finderx/app/data/preferences/SecureCredentialStore.kt',
       'app/src/main/java/com/finderx/app/data/preferences/SettingsRepository.kt',
       'app/src/main/java/com/finderx/app/data/local/FileSystemCore.kt',
@@ -107,7 +108,7 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
   {
     id: 'engines-services',
     title: 'Archives, Cloud, Wi-Fi Share, Network Servers & Services',
-    badge: '29 files',
+    badge: '34 files',
     icon: <Server className="w-4 h-4 text-[#FF9500]" />,
     files: [
       'app/src/main/java/com/finderx/app/data/archive/ArchiveManager.kt',
@@ -124,6 +125,8 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
       'app/src/main/java/com/finderx/app/data/network/FtpTlsCertificateManager.kt',
       'app/src/main/java/com/finderx/app/data/network/PairingAuthCrypto.kt',
       'app/src/main/java/com/finderx/app/data/network/RemoteFileClient.kt',
+      'app/src/main/java/com/finderx/app/data/network/ServerUrlParser.kt',
+      'app/src/test/java/com/finderx/app/data/network/ServerUrlParserTest.kt',
       'app/src/main/java/com/finderx/app/data/network/WebFsServerEngine.kt',
       'app/src/main/java/com/finderx/app/data/network/WifiShareEngine.kt',
       'app/src/test/java/com/finderx/app/data/network/FtpProtocolTest.kt',
@@ -132,6 +135,9 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
       'app/src/main/java/com/finderx/app/data/tools/ApkSafetyInspector.kt',
       'app/src/main/java/com/finderx/app/data/tools/ApkSafetyValidator.kt',
       'app/src/test/java/com/finderx/app/data/tools/ApkSafetyValidatorTest.kt',
+      'app/src/main/java/com/finderx/app/data/tools/DownloadGrouper.kt',
+      'app/src/main/java/com/finderx/app/data/tools/DownloadOrganizer.kt',
+      'app/src/test/java/com/finderx/app/data/tools/DownloadOrganizerTest.kt',
       'app/src/main/java/com/finderx/app/data/tools/FileToolsEngine.kt',
       'app/src/main/java/com/finderx/app/data/tools/SecureVaultEngine.kt',
       'app/src/main/java/com/finderx/app/service/ApkInstallResultReceiver.kt',
@@ -144,7 +150,7 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
   {
     id: 'ui-core',
     title: 'macOS Theme, Custom Icons, State & Components',
-    badge: '19 files',
+    badge: '20 files',
     icon: <Columns2 className="w-4 h-4 text-[#AF52DE]" />,
     files: [
       'app/src/main/java/com/finderx/app/ui/theme/Color.kt',
@@ -163,6 +169,7 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
       'app/src/main/java/com/finderx/app/ui/components/MacTrafficLights.kt',
       'app/src/main/java/com/finderx/app/ui/components/PermissionOnboardingScreen.kt',
       'app/src/main/java/com/finderx/app/ui/components/PropertiesDialog.kt',
+      'app/src/main/java/com/finderx/app/ui/components/QrScanner.kt',
       'app/src/main/java/com/finderx/app/ui/components/QuickLookDialog.kt',
       'app/src/main/java/com/finderx/app/ui/components/MillerColumnsView.kt',
       'app/src/main/java/com/finderx/app/ui/components/SpeedDialFab.kt',
@@ -171,7 +178,7 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
   {
     id: 'viewers-screens',
     title: 'Built-in Viewers, Virtualized Editor & Feature Screens',
-    badge: '24 files',
+    badge: '25 files',
     icon: <FileCode2 className="w-4 h-4 text-[#FF2D55]" />,
     files: [
       'app/src/main/java/com/finderx/app/data/editor/ChunkedTextFileReader.kt',
@@ -187,6 +194,7 @@ const PROJECT_FILE_GROUPS: FileGroup[] = [
       'app/src/main/java/com/finderx/app/ui/viewers/PdfViewerScreen.kt',
       'app/src/main/java/com/finderx/app/ui/viewers/ViewerRouterScreen.kt',
       'app/src/main/java/com/finderx/app/ui/screens/ApkManagerScreen.kt',
+      'app/src/main/java/com/finderx/app/ui/screens/DownloadsByTypeScreen.kt',
       'app/src/main/java/com/finderx/app/ui/screens/FtpServerScreen.kt',
       'app/src/main/java/com/finderx/app/ui/screens/MainFinderScreen.kt',
       'app/src/main/java/com/finderx/app/ui/screens/NetworkClientScreen.kt',
@@ -207,12 +215,11 @@ const WORKFLOW_STEPS = [
   { step: '02', name: 'Set up JDK 17 (Temurin)', detail: 'actions/setup-java@v5 • java-version: 17' },
   { step: '03', name: 'Set up Gradle 8.7', detail: 'gradle/actions/setup-gradle@v5 (cached)' },
   { step: '04', name: 'Bootstrap Gradle wrapper jar', detail: 'Auto-generates gradle-wrapper.jar if absent + chmod +x gradlew' },
-  { step: '05', name: 'Run JUnit 4 Unit Tests (JVM)', detail: './gradlew testDebugUnitTest --console=plain (10 pure-JVM suites)' },
+  { step: '05', name: 'Run JUnit 4 Unit Tests (JVM)', detail: './gradlew testDebugUnitTest --console=plain (13 pure-JVM suites)' },
   { step: '06', name: 'Publish Test Summary & Reports', detail: 'JUnit XML summary in Job Summary + FinderX-Unit-Test-Reports artifact' },
   { step: '07', name: 'Decode Release Keystore', detail: 'Uses KEYSTORE_BASE64 secrets or safely falls back to debug signing' },
   { step: '08', name: 'Assemble Debug & Release APKs', detail: './gradlew assembleDebug & assembleRelease (R8 + ProGuard hardened)' },
   { step: '09', name: 'Upload APK Artifacts', detail: 'actions/upload-artifact@v6 • FinderX-debug.apk & FinderX-release.apk' },
-  { step: '10', name: 'Create GitHub Release on Tag', detail: 'Publishes release APKs automatically whenever you push tag v*' },
 ];
 
 const PUSH_COMMANDS = `unzip FinderX-GitHub-Project.zip -d FinderX
@@ -298,7 +305,7 @@ export default function App() {
               className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-[#007AFF] hover:bg-[#0066D6] text-white text-xs font-semibold shadow-sm transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Download GitHub ZIP (325 KB)</span>
+              <span>Download GitHub ZIP (356 KB)</span>
             </a>
           </div>
         </header>
