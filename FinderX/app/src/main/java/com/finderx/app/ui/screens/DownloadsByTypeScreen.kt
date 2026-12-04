@@ -120,7 +120,7 @@ fun DownloadsByTypeScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         // Top bar titled "Downloads by type" with a back button
         Surface(
-            color = finderColors.toolbarSurface,
+            color = finderColors.chromeSurface,
             tonalElevation = 0.dp
         ) {
             Row(
