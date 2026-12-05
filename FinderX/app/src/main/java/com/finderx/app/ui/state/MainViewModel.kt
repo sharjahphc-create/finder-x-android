@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.finderx.app.data.cloud.CloudOAuthHelper
 import com.finderx.app.data.local.CopyEntry
 import com.finderx.app.data.local.ExtractEntry
+import com.finderx.app.data.local.FileSystemCore
 import com.finderx.app.data.local.MoveEntry
 import com.finderx.app.data.local.RenameEntry
 import com.finderx.app.data.local.ShizukuStatus
@@ -43,6 +44,9 @@ import com.finderx.app.data.network.ShareQueueItem
 import com.finderx.app.data.network.WifiShareState
 import com.finderx.app.data.tools.ApkSafetyValidator
 import com.finderx.app.data.tools.BundleValidationResult
+import com.finderx.app.data.tools.CommandCategory
+import com.finderx.app.data.tools.CommandIconKey
+import com.finderx.app.data.tools.CommandRegistry
 import com.finderx.app.data.tools.DownloadOrganizer
 import com.finderx.app.data.tools.FolderOrganizer
 import com.finderx.app.data.tools.LocalApkFileInfo
@@ -50,6 +54,11 @@ import com.finderx.app.data.tools.OrganizeDownloadsState
 import com.finderx.app.data.tools.OrganizeEligibility
 import com.finderx.app.data.tools.OrganizePlan
 import com.finderx.app.data.tools.OrganizeState
+import com.finderx.app.data.tools.PaletteCommand
+import com.finderx.app.data.tools.PalettePathCandidate
+import com.finderx.app.data.tools.PalettePathScanner
+import com.finderx.app.data.tools.PaletteResultSource
+import com.finderx.app.data.tools.PaletteSearchResults
 import com.finderx.app.di.AppContainer
 import com.finderx.app.service.ApkInstallResultReceiver
 import com.finderx.app.service.FileOperationService
@@ -171,8 +180,29 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
     private val _organizeState = MutableStateFlow<OrganizeState>(OrganizeState.Idle)
     val organizeState: StateFlow<OrganizeState> = _organizeState.asStateFlow()
 
+    val commandRegistry = CommandRegistry()
+
+    private val _commandPaletteOpen = MutableStateFlow(false)
+    val commandPaletteOpen: StateFlow<Boolean> = _commandPaletteOpen.asStateFlow()
+
+    private val _commandPaletteQuery = MutableStateFlow("")
+    val commandPaletteQuery: StateFlow<String> = _commandPaletteQuery.asStateFlow()
+
+    private val _commandPaletteResults = MutableStateFlow(
+        PaletteSearchResults(emptyList(), emptyList(), emptyList(), isEmptyQuery = true)
+    )
+    val commandPaletteResults: StateFlow<PaletteSearchResults> = _commandPaletteResults.asStateFlow()
+
+    private val _pendingCreateDialogRequest = MutableStateFlow<Boolean?>(null)
+    val pendingCreateDialogRequest: StateFlow<Boolean?> = _pendingCreateDialogRequest.asStateFlow()
+
+    private val _storageMapInitialPath = MutableStateFlow<String?>(null)
+    val storageMapInitialPath: StateFlow<String?> = _storageMapInitialPath.asStateFlow()
+
     private var organizePreviewJob: Job? = null
     private var organizeJob: Job? = null
+    private var paletteScanJob: Job? = null
+    private var paletteShallowCandidates: List<PalettePathCandidate> = emptyList()
     private var lastOrganizedScanPaths: List<String> = emptyList()
 
     init {
@@ -232,6 +262,7 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
                 container.wifiShareEngine.refreshPairedOnlineStatus()
             }
         }
+        registerDefaultCommands()
     }
 
     fun selectSection(section: AppSection) {
@@ -2095,10 +2126,564 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         _organizeDownloadsState.value = OrganizeDownloadsState.Idle
     }
 
+    private fun registerDefaultCommands() {
+        commandRegistry.registerAll(
+            listOf(
+                // Navigation
+                PaletteCommand(
+                    id = "nav_home",
+                    title = "Go to Home / Internal Storage",
+                    subtitle = "Open primary internal storage",
+                    keywords = listOf("internal", "storage", "home", "root", "files"),
+                    icon = CommandIconKey.HOME,
+                    category = CommandCategory.NAVIGATION,
+                    onExecute = { openPrimaryStorage() }
+                ),
+                PaletteCommand(
+                    id = "nav_downloads",
+                    title = "Go to Downloads",
+                    subtitle = "Open Downloads folder",
+                    keywords = listOf("download", "dl", "folder"),
+                    icon = CommandIconKey.DOWNLOADS,
+                    category = CommandCategory.NAVIGATION,
+                    onExecute = { openDownloadsFolder() }
+                ),
+                PaletteCommand(
+                    id = "nav_downloads_by_type",
+                    title = "Downloads by Type",
+                    subtitle = "Browse downloads grouped by file type",
+                    keywords = listOf("downloads", "pdf", "documents", "categories"),
+                    icon = CommandIconKey.DOWNLOADS_BY_TYPE,
+                    category = CommandCategory.NAVIGATION,
+                    onExecute = { selectSection(AppSection.DOWNLOADS_BY_TYPE) }
+                ),
+                PaletteCommand(
+                    id = "nav_recents",
+                    title = "Go to Recents",
+                    subtitle = "View recently modified and opened files",
+                    keywords = listOf("recent", "latest", "history"),
+                    icon = CommandIconKey.RECENTS,
+                    category = CommandCategory.NAVIGATION,
+                    onExecute = { selectSection(AppSection.RECENTS) }
+                ),
+                PaletteCommand(
+                    id = "nav_storage_analyzer",
+                    title = "Storage Analyzer",
+                    subtitle = "Inspect storage usage and large files",
+                    keywords = listOf("space", "disk", "usage", "cleanup", "analyzer"),
+                    icon = CommandIconKey.STORAGE_ANALYZER,
+                    category = CommandCategory.NAVIGATION,
+                    onExecute = { openStorageMap() }
+                ),
+                PaletteCommand(
+                    id = "nav_storage_map",
+                    title = "Open Storage Map",
+                    subtitle = "Visual treemap & sunburst of storage usage",
+                    keywords = listOf("treemap", "sunburst", "map", "storage", "space", "free up", "visual"),
+                    icon = CommandIconKey.STORAGE_MAP,
+                    category = CommandCategory.NAVIGATION,
+                    onExecute = { openStorageMap() }
+                ),
+                PaletteCommand(
+                    id = "nav_recycle_bin",
+                    title = "Recycle Bin",
+                    subtitle = "View or restore deleted files",
+                    keywords = listOf("trash", "deleted", "restore", "bin"),
+                    icon = CommandIconKey.RECYCLE_BIN,
+                    category = CommandCategory.NAVIGATION,
+                    onExecute = { selectSection(AppSection.RECYCLE_BIN) }
+                ),
+                PaletteCommand(
+                    id = "nav_wifi_share",
+                    title = "Wi-Fi Share",
+                    subtitle = "Send or receive files over local Wi-Fi",
+                    keywords = listOf("share", "quickshare", "transfer", "tv", "wireless"),
+                    icon = CommandIconKey.WIFI_SHARE,
+                    category = CommandCategory.NAVIGATION,
+                    onExecute = { selectSection(AppSection.WIFI_SHARE) }
+                ),
+                PaletteCommand(
+                    id = "nav_ftp_server",
+                    title = "FTP Server",
+                    subtitle = "Start or configure local FTP / FTPS server",
+                    keywords = listOf("ftp", "ftps", "server", "host"),
+                    icon = CommandIconKey.FTP_SERVER,
+                    category = CommandCategory.NAVIGATION,
+                    onExecute = { selectSection(AppSection.FTP_SERVER) }
+                ),
+                PaletteCommand(
+                    id = "nav_webfs_server",
+                    title = "WebFS Server",
+                    subtitle = "Start browser file server and WebDAV",
+                    keywords = listOf("web", "webfs", "webdav", "http", "browser"),
+                    icon = CommandIconKey.WEBFS_SERVER,
+                    category = CommandCategory.NAVIGATION,
+                    onExecute = { selectSection(AppSection.WEBFS_SERVER) }
+                ),
+                PaletteCommand(
+                    id = "nav_network",
+                    title = "Network Connections",
+                    subtitle = "FTP, SFTP, SMB, WebDAV, and Cloud",
+                    keywords = listOf("smb", "sftp", "ftp", "webdav", "cloud", "server", "remote"),
+                    icon = CommandIconKey.NETWORK,
+                    category = CommandCategory.NAVIGATION,
+                    onExecute = { selectSection(AppSection.NETWORK) }
+                ),
+                PaletteCommand(
+                    id = "nav_tools",
+                    title = "Tools",
+                    subtitle = "Duplicates, checksums, and file utilities",
+                    keywords = listOf("utilities", "duplicates", "hash", "checksum", "tools"),
+                    icon = CommandIconKey.TOOLS,
+                    category = CommandCategory.NAVIGATION,
+                    onExecute = { selectSection(AppSection.TOOLS) }
+                ),
+                PaletteCommand(
+                    id = "nav_apk_manager",
+                    title = "APK Manager",
+                    subtitle = "Browse installed apps and local APK packages",
+                    keywords = listOf("apk", "apps", "packages", "install"),
+                    icon = CommandIconKey.APK_MANAGER,
+                    category = CommandCategory.NAVIGATION,
+                    onExecute = { selectSection(AppSection.APK_MANAGER) }
+                ),
+                PaletteCommand(
+                    id = "nav_secure_vault",
+                    title = "Secure Vault",
+                    subtitle = "Encrypted private file vault",
+                    keywords = listOf("vault", "encrypt", "private", "lock", "safe"),
+                    icon = CommandIconKey.SECURE_VAULT,
+                    category = CommandCategory.NAVIGATION,
+                    onExecute = { selectSection(AppSection.SECURE_VAULT) }
+                ),
+                PaletteCommand(
+                    id = "nav_settings",
+                    title = "Settings",
+                    subtitle = "Appearance, defaults, Shizuku, and preferences",
+                    keywords = listOf("preferences", "theme", "options", "config"),
+                    icon = CommandIconKey.SETTINGS,
+                    category = CommandCategory.NAVIGATION,
+                    onExecute = { selectSection(AppSection.SETTINGS) }
+                ),
+                // Actions
+                PaletteCommand(
+                    id = "action_new_folder",
+                    title = "New Folder",
+                    subtitle = "Create a new folder in the active pane",
+                    keywords = listOf("mkdir", "create", "directory", "folder"),
+                    icon = CommandIconKey.NEW_FOLDER,
+                    category = CommandCategory.ACTION,
+                    isEnabled = {
+                        val tab = paneMutable(_activePaneId.value).value.activeTab
+                        tab.archiveContainerPath == null
+                    },
+                    onExecute = {
+                        selectSection(AppSection.FILES)
+                        _pendingCreateDialogRequest.value = true
+                    }
+                ),
+                PaletteCommand(
+                    id = "action_new_file",
+                    title = "New File",
+                    subtitle = "Create an empty file in the active pane",
+                    keywords = listOf("touch", "create", "document", "text"),
+                    icon = CommandIconKey.NEW_FILE,
+                    category = CommandCategory.ACTION,
+                    isEnabled = {
+                        val tab = paneMutable(_activePaneId.value).value.activeTab
+                        tab.archiveContainerPath == null && tab.remoteServer == null && !tab.isCloud
+                    },
+                    onExecute = {
+                        selectSection(AppSection.FILES)
+                        _pendingCreateDialogRequest.value = false
+                    }
+                ),
+                PaletteCommand(
+                    id = "action_new_connection",
+                    title = "New Connection",
+                    subtitle = "Add FTP, SFTP, SMB, or WebDAV server",
+                    keywords = listOf("connect", "server", "add", "network", "smb", "sftp", "ftp"),
+                    icon = CommandIconKey.NEW_CONNECTION,
+                    category = CommandCategory.ACTION,
+                    onExecute = { requestNewConnection() }
+                ),
+                PaletteCommand(
+                    id = "action_organize_folder",
+                    title = "Organize This Folder",
+                    subtitle = "Sort loose files into category folders",
+                    keywords = listOf("sort", "tidy", "clean", "categorize", "organize"),
+                    icon = CommandIconKey.ORGANIZE,
+                    category = CommandCategory.ACTION,
+                    isEnabled = {
+                        val tab = paneMutable(_activePaneId.value).value.activeTab
+                        _currentSection.value == AppSection.FILES && canOrganizePath(
+                            path = tab.path,
+                            isArchive = tab.archiveContainerPath != null,
+                            isRemoteOrCloud = tab.remoteServer != null || tab.isCloud
+                        )
+                    },
+                    onExecute = { prepareOrganizeFolder(_activePaneId.value) }
+                ),
+                PaletteCommand(
+                    id = "action_toggle_hidden",
+                    title = "Toggle Hidden Files",
+                    subtitle = "Show or hide dotfiles",
+                    keywords = listOf("dotfiles", "hidden", "invisible", "show", "hide"),
+                    icon = CommandIconKey.HIDDEN_FILES,
+                    category = CommandCategory.ACTION,
+                    onExecute = { toggleHiddenFiles() }
+                ),
+                PaletteCommand(
+                    id = "action_toggle_dual_pane",
+                    title = "Toggle Dual Pane",
+                    subtitle = "Switch between single and split-pane layout",
+                    keywords = listOf("split", "pane", "dual", "two", "side"),
+                    icon = CommandIconKey.DUAL_PANE,
+                    category = CommandCategory.ACTION,
+                    onExecute = {
+                        toggleDualPane()
+                        if (_currentSection.value == AppSection.TV_HOME) {
+                            selectSection(AppSection.FILES)
+                        }
+                    }
+                ),
+                PaletteCommand(
+                    id = "action_view_icons",
+                    title = "Switch to Icons View",
+                    subtitle = "Display files in a grid",
+                    keywords = listOf("grid", "icons", "thumbnails", "view"),
+                    icon = CommandIconKey.VIEW_ICONS,
+                    category = CommandCategory.ACTION,
+                    onExecute = {
+                        selectSection(AppSection.FILES)
+                        setViewMode(_activePaneId.value, ViewMode.ICONS)
+                    }
+                ),
+                PaletteCommand(
+                    id = "action_view_list",
+                    title = "Switch to List View",
+                    subtitle = "Display files as rows with details",
+                    keywords = listOf("list", "rows", "details", "view"),
+                    icon = CommandIconKey.VIEW_LIST,
+                    category = CommandCategory.ACTION,
+                    onExecute = {
+                        selectSection(AppSection.FILES)
+                        setViewMode(_activePaneId.value, ViewMode.LIST)
+                    }
+                ),
+                PaletteCommand(
+                    id = "action_view_columns",
+                    title = "Switch to Columns View",
+                    subtitle = "Display macOS Miller columns browser",
+                    keywords = listOf("miller", "columns", "browser", "view"),
+                    icon = CommandIconKey.VIEW_COLUMNS,
+                    category = CommandCategory.ACTION,
+                    onExecute = {
+                        selectSection(AppSection.FILES)
+                        setViewMode(_activePaneId.value, ViewMode.COLUMNS)
+                    }
+                ),
+                PaletteCommand(
+                    id = "action_sort_name",
+                    title = "Sort by Name",
+                    subtitle = "Order active folder alphabetically",
+                    keywords = listOf("sort", "name", "alpha", "az"),
+                    icon = CommandIconKey.SORT,
+                    category = CommandCategory.ACTION,
+                    onExecute = {
+                        selectSection(AppSection.FILES)
+                        setSort(_activePaneId.value, SortField.NAME, SortOrder.ASCENDING)
+                    }
+                ),
+                PaletteCommand(
+                    id = "action_sort_size",
+                    title = "Sort by Size",
+                    subtitle = "Order active folder largest first",
+                    keywords = listOf("sort", "size", "largest", "bytes"),
+                    icon = CommandIconKey.SORT,
+                    category = CommandCategory.ACTION,
+                    onExecute = {
+                        selectSection(AppSection.FILES)
+                        setSort(_activePaneId.value, SortField.SIZE, SortOrder.DESCENDING)
+                    }
+                ),
+                PaletteCommand(
+                    id = "action_sort_date",
+                    title = "Sort by Date Modified",
+                    subtitle = "Order active folder newest first",
+                    keywords = listOf("sort", "date", "time", "modified", "newest"),
+                    icon = CommandIconKey.SORT,
+                    category = CommandCategory.ACTION,
+                    onExecute = {
+                        selectSection(AppSection.FILES)
+                        setSort(_activePaneId.value, SortField.DATE, SortOrder.DESCENDING)
+                    }
+                ),
+                PaletteCommand(
+                    id = "action_undo",
+                    title = "Undo",
+                    subtitle = "Revert last file operation",
+                    keywords = listOf("undo", "revert", "back"),
+                    icon = CommandIconKey.UNDO,
+                    category = CommandCategory.ACTION,
+                    shortcutHint = "Ctrl+Z",
+                    isEnabled = { undoState.value.canUndo },
+                    onExecute = { undoLastOperation() }
+                ),
+                PaletteCommand(
+                    id = "action_redo",
+                    title = "Redo",
+                    subtitle = "Reapply last undone operation",
+                    keywords = listOf("redo", "repeat"),
+                    icon = CommandIconKey.REDO,
+                    category = CommandCategory.ACTION,
+                    shortcutHint = "Ctrl+Shift+Z",
+                    isEnabled = { undoState.value.canRedo },
+                    onExecute = { redoLastOperation() }
+                ),
+                PaletteCommand(
+                    id = "action_bookmark_current",
+                    title = "Add Current Folder to Favorites",
+                    subtitle = "Pin or unpin the active folder in sidebar",
+                    keywords = listOf("bookmark", "favorite", "star", "pin"),
+                    icon = CommandIconKey.BOOKMARK,
+                    category = CommandCategory.ACTION,
+                    isEnabled = {
+                        val tab = paneMutable(_activePaneId.value).value.activeTab
+                        tab.archiveContainerPath == null
+                    },
+                    onExecute = {
+                        val tab = paneMutable(_activePaneId.value).value.activeTab
+                        toggleBookmark(tab.path, tab.title)
+                    }
+                ),
+                PaletteCommand(
+                    id = "action_refresh",
+                    title = "Refresh",
+                    subtitle = "Reload files and storage volumes",
+                    keywords = listOf("reload", "refresh", "sync", "update"),
+                    icon = CommandIconKey.REFRESH,
+                    category = CommandCategory.ACTION,
+                    onExecute = { refreshAllPanes() }
+                )
+            )
+        )
+    }
+
+    fun openCommandPalette() {
+        paletteScanJob?.cancel()
+        paletteShallowCandidates = emptyList()
+        _commandPaletteQuery.value = ""
+        _commandPaletteOpen.value = true
+        recomputePaletteResults("")
+
+        if (_recentItems.value.isEmpty()) {
+            loadRecents()
+        }
+
+        val activeTab = paneMutable(_activePaneId.value).value.activeTab
+        val isLocalPath = activeTab.archiveContainerPath == null &&
+            activeTab.remoteServer == null &&
+            !activeTab.isCloud &&
+            !activeTab.path.startsWith("content://")
+
+        if (isLocalPath) {
+            val targetDir = File(activeTab.path)
+            val showHidden = settings.value.showHiddenFiles
+            paletteScanJob = viewModelScope.launch(Dispatchers.IO) {
+                val scanned = PalettePathScanner.scanShallow(
+                    rootDir = targetDir,
+                    showHidden = showHidden,
+                    maxDepth = 2,
+                    maxItems = 250,
+                    maxDurationMs = 350L
+                )
+                if (isActive && _commandPaletteOpen.value) {
+                    withContext(Dispatchers.Main) {
+                        paletteShallowCandidates = scanned
+                        recomputePaletteResults(_commandPaletteQuery.value)
+                    }
+                }
+            }
+        }
+    }
+
+    fun closeCommandPalette() {
+        paletteScanJob?.cancel()
+        paletteScanJob = null
+        _commandPaletteOpen.value = false
+    }
+
+    fun toggleCommandPalette() {
+        if (_commandPaletteOpen.value) {
+            closeCommandPalette()
+        } else {
+            openCommandPalette()
+        }
+    }
+
+    fun updateCommandPaletteQuery(query: String) {
+        _commandPaletteQuery.value = query
+        recomputePaletteResults(query)
+    }
+
+    fun executePaletteCommand(commandId: String) {
+        closeCommandPalette()
+        commandRegistry.execute(commandId)
+    }
+
+    fun openPaletteFolder(path: String) {
+        closeCommandPalette()
+        navigateActivePane(path)
+    }
+
+    fun openPaletteFile(path: String) {
+        closeCommandPalette()
+        openFileFromPath(path)
+    }
+
+    fun consumePendingCreateDialogRequest() {
+        _pendingCreateDialogRequest.value = null
+    }
+
+    fun openStorageMap(path: String? = null) {
+        val target = path ?: run {
+            val tab = paneMutable(_activePaneId.value).value.activeTab
+            val isLocal = tab.archiveContainerPath == null &&
+                tab.remoteServer == null &&
+                !tab.isCloud &&
+                !tab.path.startsWith("content://")
+            if (isLocal && File(tab.path).isDirectory) tab.path else primaryRoot
+        }
+        _storageMapInitialPath.value = target
+        selectSection(AppSection.STORAGE_ANALYZER)
+    }
+
+    fun revealInFiles(path: String) {
+        val file = File(path)
+        val folderPath = when {
+            file.isDirectory -> file.absolutePath
+            file.parentFile?.isDirectory == true -> file.parentFile!!.absolutePath
+            else -> primaryRoot
+        }
+        navigateActivePane(folderPath)
+    }
+
+    fun deletePathsToRecycleBin(paths: List<String>, onCompleted: () -> Unit = {}) {
+        val items = paths.distinct()
+            .map { File(it) }
+            .filter { it.exists() }
+            .map { FileSystemCore.toFileItem(it) }
+        if (items.isEmpty()) {
+            showMessage("Selected items no longer exist")
+            onCompleted()
+            return
+        }
+        val opId = UUID.randomUUID().toString()
+        viewModelScope.launch {
+            _localOperationProgress.value = FileOperationProgress(
+                id = opId,
+                type = FileOperationType.DELETE,
+                currentFileName = items.first().name,
+                processedItems = 0,
+                totalItems = items.size,
+                processedBytes = 0L,
+                totalBytes = 0L
+            )
+            try {
+                container.fileSystemRepository.deleteItemsDetailed(
+                    items = items,
+                    useRecycleBin = true,
+                    rootEnabled = settings.value.rootExplorerEnabled,
+                    shizukuEnabled = settings.value.shizukuEnabled,
+                    onProgress = { currentName, done, totalCount ->
+                        _localOperationProgress.value = FileOperationProgress(
+                            id = opId,
+                            type = FileOperationType.DELETE,
+                            currentFileName = currentName,
+                            processedItems = done,
+                            totalItems = totalCount,
+                            processedBytes = 0L,
+                            totalBytes = 0L
+                        )
+                    }
+                ).fold(
+                    onSuccess = { outcome ->
+                        refreshAllPanes()
+                        if (outcome.recycledItems.isNotEmpty()) {
+                            container.undoManager.record(UndoableOperation.RecycleDelete(outcome.recycledItems))
+                            showUndoSnackbar("Moved ${outcome.totalDeleted} item(s) to Recycle Bin")
+                        } else {
+                            showMessage("Removed ${outcome.totalDeleted} item(s)")
+                        }
+                        onCompleted()
+                    },
+                    onFailure = {
+                        showMessage("Move to Recycle Bin failed: ${it.message}")
+                        onCompleted()
+                    }
+                )
+            } finally {
+                delay(450)
+                if (_localOperationProgress.value?.id == opId) {
+                    _localOperationProgress.value = null
+                }
+            }
+        }
+    }
+
+    private fun recomputePaletteResults(query: String) {
+        val candidates = ArrayList<PalettePathCandidate>()
+
+        // Favorites (highest boost)
+        bookmarks.value.forEach { bm ->
+            candidates += PalettePathCandidate(
+                name = bm.label.ifBlank { folderTitle(bm.path) },
+                path = bm.path,
+                isDirectory = true,
+                source = PaletteResultSource.FAVORITE
+            )
+        }
+
+        // Recents
+        _recentItems.value.forEach { item ->
+            candidates += PalettePathCandidate(
+                name = item.name,
+                path = item.path,
+                isDirectory = item.isDirectory,
+                source = PaletteResultSource.RECENT,
+                sizeBytes = item.size,
+                lastModified = item.lastModified
+            )
+        }
+
+        // Active pane current listing
+        val activePane = paneMutable(_activePaneId.value).value
+        activePane.items.forEach { item ->
+            candidates += PalettePathCandidate(
+                name = item.name,
+                path = item.path,
+                isDirectory = item.isDirectory,
+                source = PaletteResultSource.CURRENT_FOLDER,
+                sizeBytes = item.size,
+                lastModified = item.lastModified
+            )
+        }
+
+        // Shallow recursive scan of current local directory
+        candidates.addAll(paletteShallowCandidates)
+
+        _commandPaletteResults.value = commandRegistry.search(
+            query = query,
+            candidates = candidates
+        )
+    }
+
     override fun onCleared() {
         super.onCleared()
         organizePreviewJob?.cancel()
         organizeJob?.cancel()
+        paletteScanJob?.cancel()
         FileOperationService.onTransferCompletedCallback = null
         FileOperationService.onCloudTransferFinishedCallback = null
     }

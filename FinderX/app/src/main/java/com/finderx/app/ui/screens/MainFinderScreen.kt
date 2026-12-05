@@ -75,6 +75,7 @@ import com.finderx.app.service.FileOperationService
 import com.finderx.app.ui.components.ApkInstallReviewDialog
 import com.finderx.app.ui.components.ArchivePasswordDialog
 import com.finderx.app.ui.components.BatchRenameDialog
+import com.finderx.app.ui.components.CommandPaletteDialog
 import com.finderx.app.ui.components.ConfirmDeleteDialog
 import com.finderx.app.ui.components.ConflictResolutionDialog
 import com.finderx.app.ui.components.CreateArchiveDialog
@@ -162,6 +163,11 @@ fun MainFinderScreen(
     val pendingDropRequest by viewModel.pendingDropRequest.collectAsState()
     val organizeDownloadsState by viewModel.organizeDownloadsState.collectAsState()
     val organizeState by viewModel.organizeState.collectAsState()
+    val commandPaletteOpen by viewModel.commandPaletteOpen.collectAsState()
+    val commandPaletteQuery by viewModel.commandPaletteQuery.collectAsState()
+    val commandPaletteResults by viewModel.commandPaletteResults.collectAsState()
+    val pendingCreateDialogRequest by viewModel.pendingCreateDialogRequest.collectAsState()
+    val storageMapInitialPath by viewModel.storageMapInitialPath.collectAsState()
     val wifiSharePreferReceive by viewModel.wifiSharePreferReceive.collectAsState()
     val ftpState by viewModel.container.ftpServerEngine.state.collectAsState()
     val webFsState by viewModel.container.webFsServerEngine.state.collectAsState()
@@ -179,6 +185,13 @@ fun MainFinderScreen(
     var deleteTarget by remember { mutableStateOf<Pair<PaneId, List<FileItem>>?>(null) }
     var compressTarget by remember { mutableStateOf<Pair<PaneId, List<FileItem>>?>(null) }
     var batchRenameTarget by remember { mutableStateOf<Pair<PaneId, List<FileItem>>?>(null) }
+
+    LaunchedEffect(pendingCreateDialogRequest) {
+        val isFolder = pendingCreateDialogRequest ?: return@LaunchedEffect
+        createDialogInitialIsFolder = isFolder
+        showCreateDialog = true
+        viewModel.consumePendingCreateDialogRequest()
+    }
 
     val isInsideArchive = activePane.activeTab.archiveContainerPath != null
     val isBrowsingRemoteOrCloud = activePane.activeTab.remoteServer != null || activePane.activeTab.isCloud
@@ -202,7 +215,7 @@ fun MainFinderScreen(
         deleteTarget != null || compressTarget != null || batchRenameTarget != null ||
         quickLookItem != null || properties != null || pendingArchivePassword != null ||
         conflictRequest != null || incomingFileRequest != null || activeReceivedApkReview != null ||
-        pendingDropRequest != null || organizeState !is OrganizeState.Idle
+        pendingDropRequest != null || organizeState !is OrganizeState.Idle || commandPaletteOpen
 
     LaunchedEffect(snackbarNotice?.id) {
         val notice = snackbarNotice ?: return@LaunchedEffect
@@ -456,6 +469,7 @@ fun MainFinderScreen(
                             onViewModeChange = { viewModel.setViewMode(activePaneId, it) },
                             onToggleDualPane = { viewModel.toggleDualPane() },
                             onOpenSearch = { showSearchDialog = true },
+                            onOpenCommandPalette = { viewModel.openCommandPalette() },
                             onCreateNew = {
                                 createDialogInitialIsFolder = true
                                 showCreateDialog = true
@@ -649,7 +663,15 @@ fun MainFinderScreen(
                                 AppSection.STORAGE_ANALYZER -> StorageAnalyzerScreen(
                                     analyzer = viewModel.container.storageAnalyzer,
                                     rootPath = viewModel.container.fileSystemRepository.getPrimaryStoragePath(),
-                                    onOpenFile = { viewModel.openFileFromPath(it.path) }
+                                    volumes = volumes,
+                                    initialPath = storageMapInitialPath,
+                                    onOpenFile = { viewModel.openFileFromPath(it.path) },
+                                    onRevealInFiles = { viewModel.revealInFiles(it) },
+                                    onShareFiles = onShareFiles,
+                                    onDeleteToRecycleBin = { paths, done ->
+                                        viewModel.deletePathsToRecycleBin(paths, done)
+                                    },
+                                    onShowMessage = { viewModel.showMessage(it) }
                                 )
                                 AppSection.RECYCLE_BIN -> RecycleBinScreen(
                                     recycleBinManager = viewModel.container.recycleBinManager,
@@ -930,6 +952,18 @@ fun MainFinderScreen(
         },
         onCancel = { viewModel.cancelOrganize() }
     )
+
+    if (commandPaletteOpen) {
+        CommandPaletteDialog(
+            query = commandPaletteQuery,
+            results = commandPaletteResults,
+            onQueryChange = { viewModel.updateCommandPaletteQuery(it) },
+            onExecuteCommand = { viewModel.executePaletteCommand(it) },
+            onOpenFolder = { viewModel.openPaletteFolder(it) },
+            onOpenFile = { viewModel.openPaletteFile(it) },
+            onDismiss = { viewModel.closeCommandPalette() }
+        )
+    }
 }
 
 @Composable

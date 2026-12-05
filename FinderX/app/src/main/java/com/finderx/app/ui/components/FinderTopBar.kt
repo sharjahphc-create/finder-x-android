@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.ContentCut
@@ -112,6 +113,7 @@ fun FinderTopBar(
     onToggleSidebar: () -> Unit,
     onBack: () -> Unit, onForward: () -> Unit, onViewModeChange: (ViewMode) -> Unit,
     onToggleDualPane: () -> Unit, onOpenSearch: () -> Unit, onCreateNew: () -> Unit,
+    onOpenCommandPalette: () -> Unit = {},
     onPaste: () -> Unit, onToggleHidden: () -> Unit, onSortChange: (SortField, SortOrder) -> Unit,
     onFolderIconScaleChange: (Float) -> Unit = {},
     showOrganizeFolder: Boolean = false,
@@ -468,6 +470,19 @@ fun FinderTopBar(
                 Icons.Outlined.Splitscreen,
                 if (isTv) "Toggle Dual Pane (Y)" else "Toggle Dual Pane",
                 tint = if (dualPaneEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(19.dp.tvScaled(isTv))
+            )
+        }
+        IconButton(
+            onClick = onOpenCommandPalette,
+            modifier = Modifier
+                .size(btnSize)
+                .tvFocusRing(btnShape, area = TvFocusArea.TOOLBAR, focusKey = "tb_palette")
+                .onFocusChanged { if (it.isFocused) focusedKey = "tb_palette" }
+        ) {
+            Icon(
+                Icons.Outlined.Bolt,
+                if (isTv) "Command Palette (Search)" else "Command Palette (Ctrl+K)",
                 modifier = Modifier.size(19.dp.tvScaled(isTv))
             )
         }

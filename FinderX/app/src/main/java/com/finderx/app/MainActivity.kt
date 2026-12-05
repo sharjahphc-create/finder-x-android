@@ -191,20 +191,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if ((hasStorageAccess || onboardingBypassed) &&
+        val canHandleGlobalShortcut = (hasStorageAccess || onboardingBypassed) &&
             event.action == KeyEvent.ACTION_DOWN &&
-            event.keyCode == KeyEvent.KEYCODE_Z &&
-            event.isCtrlPressed &&
-            !event.isAltPressed &&
             viewModel.viewerRequest.value == null &&
             viewModel.incomingFileRequest.value == null
-        ) {
-            if (event.isShiftPressed) {
-                viewModel.redoLastOperation()
-            } else {
-                viewModel.undoLastOperation()
+
+        if (canHandleGlobalShortcut) {
+            val isCtrlNoAlt = event.isCtrlPressed && !event.isAltPressed
+            val isPaletteShortcut = (isCtrlNoAlt && (event.keyCode == KeyEvent.KEYCODE_K || event.keyCode == KeyEvent.KEYCODE_SPACE)) ||
+                event.keyCode == KeyEvent.KEYCODE_SEARCH
+            if (isPaletteShortcut) {
+                viewModel.toggleCommandPalette()
+                return true
             }
-            return true
+            if (isCtrlNoAlt &&
+                event.keyCode == KeyEvent.KEYCODE_Z &&
+                !viewModel.commandPaletteOpen.value
+            ) {
+                if (event.isShiftPressed) {
+                    viewModel.redoLastOperation()
+                } else {
+                    viewModel.undoLastOperation()
+                }
+                return true
+            }
         }
         return super.dispatchKeyEvent(event)
     }
