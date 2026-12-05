@@ -1,7 +1,7 @@
 package com.finderx.app.ui.viewers
 
 import androidx.compose.runtime.Composable
-import com.finderx.app.data.model.FileCategory
+import androidx.compose.runtime.LaunchedEffect
 import com.finderx.app.ui.state.ViewerRequest
 import com.finderx.app.ui.state.ViewerType
 
@@ -12,17 +12,10 @@ fun ViewerRouterScreen(
     onSwitchViewer: (ViewerType) -> Unit,
     onMessage: (String) -> Unit
 ) {
-    val resolvedType = if (request.viewerType != ViewerType.AUTO) {
-        request.viewerType
-    } else {
-        when (request.file.category) {
-            FileCategory.HTML -> ViewerType.HTML
-            FileCategory.IMAGE -> ViewerType.IMAGE
-            FileCategory.VIDEO, FileCategory.AUDIO -> ViewerType.MEDIA
-            FileCategory.PDF -> ViewerType.PDF
-            FileCategory.CODE -> if (request.file.extension == "md" || request.file.extension == "markdown") ViewerType.MARKDOWN else ViewerType.CODE_EDITOR
-            else -> ViewerType.HEX
-        }
+    val resolvedType = BuiltInViewerPolicy.resolveViewerTypeForRequest(request.file, request.viewerType)
+    if (resolvedType == null || resolvedType == ViewerType.AUTO) {
+        LaunchedEffect(request) { onClose() }
+        return
     }
 
     when (resolvedType) {
@@ -54,9 +47,10 @@ fun ViewerRouterScreen(
             onClose = onClose,
             onEditSource = { onSwitchViewer(ViewerType.CODE_EDITOR) }
         )
-        ViewerType.HEX, ViewerType.AUTO -> HexViewerScreen(
+        ViewerType.HEX -> HexViewerScreen(
             file = request.file,
             onClose = onClose
         )
+        ViewerType.AUTO -> Unit
     }
 }

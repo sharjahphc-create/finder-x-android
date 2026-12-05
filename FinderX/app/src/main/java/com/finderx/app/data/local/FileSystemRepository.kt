@@ -343,7 +343,11 @@ class FileSystemRepository(
         FileSystemCore.computeDigest(file, algorithm)
 
     fun buildOpenWithIntent(item: FileItem): Intent? {
-        val uri = item.safUri ?: getFileProviderUri(File(item.path)) ?: return null
+        val uri = item.safUri ?: run {
+            val file = File(item.path)
+            if (!file.exists() || !file.canRead()) return null
+            getFileProviderUri(file)
+        } ?: return null
         return Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, item.mimeType.ifBlank { "*/*" })
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)

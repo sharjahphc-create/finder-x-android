@@ -63,6 +63,7 @@ import com.finderx.app.di.AppContainer
 import com.finderx.app.service.ApkInstallResultReceiver
 import com.finderx.app.service.FileOperationService
 import com.finderx.app.ui.tv.DeviceProfile
+import com.finderx.app.ui.viewers.BuiltInViewerPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -137,6 +138,9 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
 
     private val _viewerRequest = MutableStateFlow<ViewerRequest?>(null)
     val viewerRequest: StateFlow<ViewerRequest?> = _viewerRequest.asStateFlow()
+
+    private val _openWithRequest = MutableStateFlow<FileItem?>(null)
+    val openWithRequest: StateFlow<FileItem?> = _openWithRequest.asStateFlow()
 
     private val _pendingArchivePassword = MutableStateFlow<PendingArchivePrompt?>(null)
     val pendingArchivePassword: StateFlow<PendingArchivePrompt?> = _pendingArchivePassword.asStateFlow()
@@ -605,10 +609,49 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         if (state.selectedPaths.isNotEmpty()) { toggleSelection(paneId, item.path); return }
         val tab = state.activeTab
         when {
-            item.isArchiveEntry && item.isDirectory -> openArchiveInPane(paneId, item.archiveContainerPath ?: return, item.archiveInternalPath.orEmpty(), tab.archivePassword)
-            item.isArchiveEntry -> viewModelScope.launch {
-                container.archiveManager.extractSingleEntryToCache(File(item.archiveContainerPath ?: return@launch), item.archiveInternalPath ?: return@launch, container.appContext.cacheDir, tab.archivePassword)
-                    .fold(onSuccess = { openViewer(container.fileSystemRepository.toFileItem(it, null)) }, onFailure = { showMessage("Archive preview failed: ${it.message}") })
+            item.isArchiveEntry && item.isDirectory -> {
+                val containerPath = item.archiveContainerPath
+                if (containerPath.isNullOrBlank()) {
+                    showMessage("Could not open archive folder: archive path is missing")
+                    return
+                }
+                openArchiveInPane(paneId, containerPath, item.archiveInternalPath.orEmpty(), tab.archivePassword)
+            }
+            item.isArchiveEntry && item.category == FileCategory.APK -> {
+                requestApkInstall(item)
+            }
+            item.isArchiveEntry -> {
+                val containerPath = item.archiveContainerPath
+                val internalPath = item.archiveInternalPath
+                if (containerPath.isNullOrBlank() || internalPath.isNullOrBlank()) {
+                    showMessage("Could not open archive entry: archive path is missing")
+                    return
+                }
+                viewModelScope.launch {
+                    container.archiveManager.extractSingleEntryToCache(
+                        File(containerPath),
+                        internalPath,
+                        container.appContext.cacheDir,
+                        tab.archivePassword
+                    ).fold(
+                        onSuccess = { extracted ->
+                            val localItem = container.fileSystemRepository.toFileItem(extracted, null).copy(name = item.name)
+                            openViewer(localItem)
+                        },
+                        onFailure = { err ->
+                            val reason = err.message ?: "Unknown error"
+                            showMessage("Archive preview failed: $reason")
+                            if (reason.contains("password", ignoreCase = true) || reason.contains("encrypted", ignoreCase = true)) {
+                                _pendingArchivePassword.value = PendingArchivePrompt(
+                                    archivePath = containerPath,
+                                    paneId = paneId,
+                                    isExtraction = false,
+                                    internalPrefix = tab.archiveInternalPrefix
+                                )
+                            }
+                        }
+                    )
+                }
             }
             CloudOAuthHelper.isCloudUri(item.path) && item.isDirectory -> {
                 val ref = CloudOAuthHelper.parseCloudUri(item.path) ?: return
@@ -677,7 +720,70 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         }
     }
 
+    private fun findArchivePasswordFor(containerPath: String): String? {
+        val activeTab = paneMutable(_activePaneId.value).value.activeTab
+        if (activeTab.archiveContainerPath == containerPath && !activeTab.archivePassword.isNullOrEmpty()) {
+            return activeTab.archivePassword
+        }
+        val otherPane = if (_activePaneId.value == PaneId.LEFT) PaneId.RIGHT else PaneId.LEFT
+        val otherTab = paneMutable(otherPane).value.activeTab
+        if (otherTab.archiveContainerPath == containerPath && !otherTab.archivePassword.isNullOrEmpty()) {
+            return otherTab.archivePassword
+        }
+        return activeTab.archivePassword
+    }
+
     fun requestApkInstall(item: FileItem, transferId: String? = null, appName: String = item.name) {
+        if (item.isArchiveEntry) {
+            val containerPath = item.archiveContainerPath
+            val internalPath = item.archiveInternalPath
+            if (containerPath.isNullOrBlank() || internalPath.isNullOrBlank()) {
+                val reason = "archive path is missing"
+                if (!transferId.isNullOrBlank()) {
+                    container.wifiShareEngine.reportApkInstallStatus(transferId, ApkInstallStatus.FAILED, "Could not extract APK: $reason")
+                }
+                showMessage("Could not extract APK: $reason")
+                return
+            }
+            val activePane = _activePaneId.value
+            val activeTab = paneMutable(activePane).value.activeTab
+            val archivePassword = findArchivePasswordFor(containerPath)
+            showMessage("Extracting ${item.name}...")
+            viewModelScope.launch {
+                container.archiveManager.extractSingleEntryToCache(
+                    archiveFile = File(containerPath),
+                    internalPath = internalPath,
+                    cacheDir = container.appContext.cacheDir,
+                    password = archivePassword
+                ).fold(
+                    onSuccess = { extracted ->
+                        val resolved = container.fileSystemRepository.toFileItem(extracted, item.tagColor).copy(name = item.name)
+                        _pendingApkInstall.value = PendingApkInstallRequest(resolved, transferId, appName)
+                    },
+                    onFailure = { err ->
+                        val reason = err.message ?: "Unknown error"
+                        if (!transferId.isNullOrBlank()) {
+                            container.wifiShareEngine.reportApkInstallStatus(
+                                transferId,
+                                ApkInstallStatus.FAILED,
+                                "Could not extract APK: $reason"
+                            )
+                        }
+                        showMessage("Could not extract APK: $reason")
+                        if (reason.contains("password", ignoreCase = true) || reason.contains("encrypted", ignoreCase = true)) {
+                            _pendingArchivePassword.value = PendingArchivePrompt(
+                                archivePath = containerPath,
+                                paneId = activePane,
+                                isExtraction = false,
+                                internalPrefix = activeTab.archiveInternalPrefix,
+                                pendingApkItem = item
+                            )
+                        }
+                    }
+                )
+            }
+            return
+        }
         if (container.shizukuFileHelper.isRestrictedAndroidPath(item.path)) {
             viewModelScope.launch {
                 container.fileSystemRepository.resolveReadableLocalFile(item, settings.value.shizukuEnabled).fold(
@@ -704,6 +810,10 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
 
     fun consumePendingApkInstall() {
         _pendingApkInstall.value = null
+    }
+
+    fun consumeOpenWithRequest() {
+        _openWithRequest.value = null
     }
 
     private fun inspectNextReceivedApk() {
@@ -1084,16 +1194,48 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         File(path).takeIf { it.exists() }?.let { openViewer(container.fileSystemRepository.toFileItem(it, fileTags.value[path])) }
     }
     fun openViewer(item: FileItem, type: ViewerType = ViewerType.AUTO, siblingList: List<FileItem> = emptyList()) {
+        if (item.isArchiveEntry) {
+            val containerPath = item.archiveContainerPath
+            val internalPath = item.archiveInternalPath
+            if (containerPath.isNullOrBlank() || internalPath.isNullOrBlank()) {
+                showMessage("Could not open archive entry: archive path is missing")
+                return
+            }
+            val password = findArchivePasswordFor(containerPath)
+            viewModelScope.launch {
+                container.archiveManager.extractSingleEntryToCache(
+                    File(containerPath),
+                    internalPath,
+                    container.appContext.cacheDir,
+                    password
+                ).fold(
+                    onSuccess = { extracted ->
+                        val localItem = container.fileSystemRepository.toFileItem(extracted, item.tagColor).copy(name = item.name)
+                        openViewer(localItem, type, listOf(localItem))
+                    },
+                    onFailure = { showMessage("Archive preview failed: ${it.message}") }
+                )
+            }
+            return
+        }
         if (container.shizukuFileHelper.isRestrictedAndroidPath(item.path)) {
             viewModelScope.launch {
                 container.fileSystemRepository.resolveReadableLocalFile(item, settings.value.shizukuEnabled).fold(
                     onSuccess = { staged ->
                         val localItem = container.fileSystemRepository.toFileItem(staged, item.tagColor).copy(name = item.name)
-                        _viewerRequest.value = ViewerRequest(localItem, type, listOf(localItem))
+                        if (type == ViewerType.AUTO && !BuiltInViewerPolicy.hasBuiltInViewer(localItem)) {
+                            _openWithRequest.value = localItem
+                        } else {
+                            _viewerRequest.value = ViewerRequest(localItem, type, listOf(localItem))
+                        }
                     },
                     onFailure = { showMessage(it.message ?: "Unable to open file via Shizuku") }
                 )
             }
+            return
+        }
+        if (type == ViewerType.AUTO && !BuiltInViewerPolicy.hasBuiltInViewer(item)) {
+            _openWithRequest.value = item
             return
         }
         val siblings = siblingList.ifEmpty {
@@ -1734,8 +1876,16 @@ class MainViewModel(val container: AppContainer) : ViewModel() {
         }
     }
     fun submitArchivePassword(password: String) {
-        val p = _pendingArchivePassword.value ?: return; _pendingArchivePassword.value = null
-        if (p.isExtraction) extractArchive(p.paneId, p.archivePath, true, password) else openArchiveInPane(p.paneId, p.archivePath, "", password)
+        val p = _pendingArchivePassword.value ?: return
+        _pendingArchivePassword.value = null
+        if (p.isExtraction) {
+            extractArchive(p.paneId, p.archivePath, true, password)
+        } else {
+            openArchiveInPane(p.paneId, p.archivePath, p.internalPrefix, password)
+            p.pendingApkItem?.let { apkItem ->
+                requestApkInstall(apkItem)
+            }
+        }
     }
     fun dismissArchivePasswordPrompt() { _pendingArchivePassword.value = null }
     fun toggleBookmark(path: String, label: String = folderTitle(path)) {

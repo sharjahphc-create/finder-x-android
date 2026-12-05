@@ -181,4 +181,41 @@ class ArchiveManagerTest {
         assertTrue("Malicious ZIP extraction must fail", extractResult.isFailure)
         assertFalse(File(tempFolder.root, "${destDir.name}_evil/pwn.txt").exists())
     }
+
+    @Test
+    fun extractSingleEntryToCacheExtractsApkRepeatedlyAndSupportsPasswordProtectedZip() = runTest {
+        val apkBytes = "PK\u0003\u0004fake-apk-payload-bytes".toByteArray()
+        val apkDir = File(sourceDir, "apps").apply { mkdirs() }
+        val apkFile = File(apkDir, "demo.apk").apply { writeBytes(apkBytes) }
+
+        val plainZip = File(tempFolder.root, "bundle.zip")
+        archiveManager.createArchive(listOf(apkDir), plainZip, ArchiveFormat.ZIP).getOrThrow()
+
+        val cacheDir = tempFolder.newFolder("cache")
+        val first = archiveManager.extractSingleEntryToCache(plainZip, "apps/demo.apk", cacheDir).getOrThrow()
+        assertTrue(first.isFile)
+        assertTrue(first.absolutePath.contains("archive_preview"))
+        assertEquals(apkBytes.toList(), first.readBytes().toList())
+
+        // Extracting the same entry twice must succeed cleanly without breaking
+        val second = archiveManager.extractSingleEntryToCache(plainZip, "apps/demo.apk", cacheDir).getOrThrow()
+        assertTrue(second.isFile)
+        assertEquals(first.absolutePath, second.absolutePath)
+        assertEquals(apkBytes.toList(), second.readBytes().toList())
+
+        // Password-protected ZIP with an APK
+        val lockedZip = File(tempFolder.root, "locked_apk.zip")
+        archiveManager.createArchive(listOf(apkFile), lockedZip, ArchiveFormat.ZIP, password = "ApkSecret99").getOrThrow()
+
+        val withoutPassword = archiveManager.extractSingleEntryToCache(lockedZip, "demo.apk", cacheDir, password = null)
+        assertTrue(withoutPassword.isFailure)
+
+        val withPassword = archiveManager.extractSingleEntryToCache(lockedZip, "demo.apk", cacheDir, password = "ApkSecret99").getOrThrow()
+        assertTrue(withPassword.isFile)
+        assertEquals(apkBytes.toList(), withPassword.readBytes().toList())
+
+        // Missing internal path fails cleanly
+        val blankPathRes = archiveManager.extractSingleEntryToCache(plainZip, "   ", cacheDir)
+        assertTrue(blankPathRes.isFailure)
+    }
 }

@@ -142,7 +142,14 @@ data class PendingDropRequest(
 data class ClipboardState(val items: List<FileItem>, val isCut: Boolean)
 enum class ViewerType { AUTO, HTML, CODE_EDITOR, IMAGE, MEDIA, PDF, MARKDOWN, HEX }
 data class ViewerRequest(val file: FileItem, val viewerType: ViewerType = ViewerType.AUTO, val siblingImages: List<FileItem> = emptyList())
-data class PendingArchivePrompt(val archivePath: String, val paneId: PaneId, val isExtraction: Boolean, val destinationDir: String? = null)
+data class PendingArchivePrompt(
+    val archivePath: String,
+    val paneId: PaneId,
+    val isExtraction: Boolean,
+    val destinationDir: String? = null,
+    val internalPrefix: String = "",
+    val pendingApkItem: FileItem? = null
+)
 data class TagFilterState(val tagColor: TagColor? = null, val items: List<FileItem> = emptyList())
 data class IncomingExternalFile(
     val stagedPath: String,

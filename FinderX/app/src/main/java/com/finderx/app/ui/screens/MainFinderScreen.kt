@@ -67,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.finderx.app.data.model.CloudProviderType
+import com.finderx.app.data.model.FileCategory
 import com.finderx.app.data.model.FileItem
 import com.finderx.app.data.model.formatFileSize
 import com.finderx.app.data.tools.OrganizeState
@@ -154,6 +155,7 @@ fun MainFinderScreen(
     val undoState by viewModel.undoState.collectAsState()
     val shizukuStatus by viewModel.shizukuStatus.collectAsState()
     val pendingApkInstall by viewModel.pendingApkInstall.collectAsState()
+    val openWithRequest by viewModel.openWithRequest.collectAsState()
     val receivedApkQueue by viewModel.receivedApkQueue.collectAsState()
     val activeReceivedApkReview by viewModel.activeReceivedApkReview.collectAsState()
     val pairedDevices by viewModel.pairedDevices.collectAsState()
@@ -243,6 +245,13 @@ fun MainFinderScreen(
         pendingApkInstall?.let { apkItem ->
             onInstallApk(apkItem)
             viewModel.consumePendingApkInstall()
+        }
+    }
+
+    LaunchedEffect(openWithRequest) {
+        openWithRequest?.let { file ->
+            onOpenWith(file)
+            viewModel.consumeOpenWithRequest()
         }
     }
 
@@ -830,7 +839,13 @@ fun MainFinderScreen(
         QuickLookDialog(
             item = item,
             onDismiss = { viewModel.dismissQuickLook() },
-            onOpenFull = { viewModel.openViewer(it) }
+            onOpenFull = { target ->
+                if (target.category == FileCategory.APK) {
+                    viewModel.requestApkInstall(target)
+                } else {
+                    viewModel.openViewer(target)
+                }
+            }
         )
     }
 

@@ -117,10 +117,28 @@ class ArchiveManager {
 
     suspend fun extractSingleEntryToCache(archiveFile: File, internalPath: String, cacheDir: File, password: String? = null): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
-            val previewRoot = File(cacheDir, "archive_preview/${archiveFile.name.hashCode()}").apply { mkdirs() }
-            extractArchive(archiveFile, previewRoot, password, setOf(internalPath)).getOrThrow()
-            val extracted = File(previewRoot, internalPath)
-            if (!extracted.exists()) error("Could not extract $internalPath from archive")
+            val normalizedInternal = internalPath.replace('\\', '/').trimStart('/')
+            if (normalizedInternal.isBlank()) error("Archive entry path is missing")
+            if (!archiveFile.isFile) error("Archive file not found: ${archiveFile.name}")
+            val previewBase = File(cacheDir, "archive_preview").apply { mkdirs() }
+            val archiveKey = Integer.toHexString(archiveFile.absolutePath.hashCode())
+            val cutoffMs = System.currentTimeMillis() - 24L * 60L * 60L * 1000L
+            runCatching {
+                previewBase.listFiles()?.forEach { child ->
+                    if (child.name != archiveKey && child.lastModified() < cutoffMs) {
+                        child.deleteRecursively()
+                    }
+                }
+            }
+            val previewRoot = File(previewBase, archiveKey).apply { mkdirs() }
+            val canonicalRoot = previewRoot.canonicalFile
+            val extracted = safeChildFile(canonicalRoot, normalizedInternal)
+            if (extracted.isFile) {
+                runCatching { extracted.delete() }
+            }
+            extractArchive(archiveFile, canonicalRoot, password, setOf(normalizedInternal)).getOrThrow()
+            if (!extracted.isFile) error("Could not extract $internalPath from archive")
+            runCatching { previewRoot.setLastModified(System.currentTimeMillis()) }
             extracted
         }
     }
@@ -364,8 +382,11 @@ class ArchiveManager {
     }
 
     private fun matchesSelection(entryPath: String, selected: Set<String>): Boolean {
-        val norm = entryPath.trimStart('/')
-        return selected.any { sel -> val clean = sel.trimStart('/').trimEnd('/'); norm == clean || norm.startsWith("$clean/") }
+        val norm = entryPath.replace('\\', '/').trimStart('/')
+        return selected.any { sel ->
+            val clean = sel.replace('\\', '/').trimStart('/').trimEnd('/')
+            norm == clean || norm.startsWith("$clean/")
+        }
     }
 
     internal fun safeChildFile(canonicalDest: File, entryName: String): File {

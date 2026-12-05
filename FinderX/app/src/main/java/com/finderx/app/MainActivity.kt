@@ -517,8 +517,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openWith(file: FileItem) {
-        val intent = appContainer.fileSystemRepository.buildOpenWithIntent(file) ?: return
-        startActivity(Intent.createChooser(intent, "Open ${file.name} with"))
+        val intent = appContainer.fileSystemRepository.buildOpenWithIntent(file)
+        if (intent == null) {
+            viewModel.showMessage("Can't open ${file.name}: the file isn't readable")
+            return
+        }
+        runCatching {
+            startActivity(Intent.createChooser(intent, "Open ${file.name} with"))
+        }.onFailure {
+            viewModel.showMessage("No app found to open ${file.name}. Long-press it and use Edit as Text / Code or Inspect in Hex Viewer.")
+        }
     }
 
     private fun createShortcut(file: FileItem) {
