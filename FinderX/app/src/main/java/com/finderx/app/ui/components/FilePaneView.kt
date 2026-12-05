@@ -911,7 +911,7 @@ private fun FileGridCell(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .size(48.dp)
+                            .size(if (isTv) 32.dp else 28.dp)
                             .clip(CircleShape)
                             .tvFocusRing(
                                 shape = CircleShape,
@@ -923,18 +923,18 @@ private fun FileGridCell(
                                 role = Role.Checkbox
                             }
                             .clickable(onClick = onToggleSelect),
-                        contentAlignment = Alignment.TopStart
+                        contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(22.dp)
+                                .size(if (isTv) 22.dp else 18.dp)
                                 .clip(CircleShape)
                                 .background(
                                     if (selected) MaterialTheme.colorScheme.primary
                                     else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f)
                                 )
                                 .border(
-                                    width = 1.2.dp,
+                                    width = 1.4.dp,
                                     color = if (selected) MaterialTheme.colorScheme.primary else finderColors.secondaryText.copy(alpha = 0.65f),
                                     shape = CircleShape
                                 ),
@@ -945,7 +945,7 @@ private fun FileGridCell(
                                     imageVector = Icons.Outlined.Check,
                                     contentDescription = null,
                                     tint = Color.White,
-                                    modifier = Modifier.size(14.dp)
+                                    modifier = Modifier.size(if (isTv) 14.dp else 12.dp)
                                 )
                             }
                         }
