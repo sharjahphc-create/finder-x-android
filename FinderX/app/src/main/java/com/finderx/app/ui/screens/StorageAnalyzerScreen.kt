@@ -344,7 +344,7 @@ fun StorageAnalyzerScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = { showFolderPicker = true },
-                            modifier = Modifier.tvFocusRing(RoundedCornerShape(10.dp), TvFocusArea.CONTENT, "smap_pick_folder")
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(10.dp), area = TvFocusArea.CONTENT, focusKey = "smap_pick_folder")
                         ) {
                             Icon(Icons.Outlined.FolderOpen, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
@@ -353,7 +353,7 @@ fun StorageAnalyzerScreen(
                         if (isScanning) {
                             OutlinedButton(
                                 onClick = { scanJob?.cancel() },
-                                modifier = Modifier.tvFocusRing(RoundedCornerShape(10.dp), TvFocusArea.CONTENT, "smap_cancel_scan")
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(10.dp), area = TvFocusArea.CONTENT, focusKey = "smap_cancel_scan")
                             ) {
                                 Icon(Icons.Outlined.Close, null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -362,7 +362,7 @@ fun StorageAnalyzerScreen(
                         } else {
                             Button(
                                 onClick = { startScan(selectedRootPath, forceRescan = true) },
-                                modifier = Modifier.tvFocusRing(RoundedCornerShape(10.dp), TvFocusArea.CONTENT, "smap_rescan")
+                                modifier = Modifier.tvFocusRing(RoundedCornerShape(10.dp), area = TvFocusArea.CONTENT, focusKey = "smap_rescan")
                             ) {
                                 Icon(Icons.Outlined.Refresh, null, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -389,7 +389,7 @@ fun StorageAnalyzerScreen(
                             selected = selected,
                             onClick = { startScan(norm, forceRescan = false) },
                             label = { Text(label) },
-                            modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp), TvFocusArea.CONTENT, "smap_vol_$norm")
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "smap_vol_$norm")
                         )
                     }
                     val downloadsDir = File(rootPath, "Download")
@@ -399,7 +399,7 @@ fun StorageAnalyzerScreen(
                             selected = selectedRootPath == normDl,
                             onClick = { startScan(normDl, forceRescan = false) },
                             label = { Text("Downloads") },
-                            modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp), TvFocusArea.CONTENT, "smap_vol_dl")
+                            modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "smap_vol_dl")
                         )
                     }
                     FilterChip(
@@ -407,7 +407,7 @@ fun StorageAnalyzerScreen(
                         onClick = { showCleanupPanel = !showCleanupPanel },
                         leadingIcon = { Icon(Icons.Outlined.AutoDelete, null, modifier = Modifier.size(16.dp)) },
                         label = { Text("Free Up Space") },
-                        modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp), TvFocusArea.CONTENT, "smap_cleanup_toggle")
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "smap_cleanup_toggle")
                     )
                 }
             }
@@ -466,14 +466,14 @@ fun StorageAnalyzerScreen(
                                     onClick = { viewMode = StorageMapViewMode.TREEMAP },
                                     leadingIcon = { Icon(Icons.Outlined.GridView, null, modifier = Modifier.size(16.dp)) },
                                     label = { Text("Treemap") },
-                                    modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp), TvFocusArea.CONTENT, "smap_mode_tree")
+                                    modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "smap_mode_tree")
                                 )
                                 FilterChip(
                                     selected = viewMode == StorageMapViewMode.SUNBURST,
                                     onClick = { viewMode = StorageMapViewMode.SUNBURST },
                                     leadingIcon = { Icon(Icons.Outlined.DonutLarge, null, modifier = Modifier.size(16.dp)) },
                                     label = { Text("Sunburst") },
-                                    modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp), TvFocusArea.CONTENT, "smap_mode_sun")
+                                    modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "smap_mode_sun")
                                 )
                             }
 
@@ -482,13 +482,13 @@ fun StorageAnalyzerScreen(
                                     selected = colorMode == StorageMapColorMode.FILE_TYPE,
                                     onClick = { colorMode = StorageMapColorMode.FILE_TYPE },
                                     label = { Text("By Type") },
-                                    modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp), TvFocusArea.CONTENT, "smap_col_type")
+                                    modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "smap_col_type")
                                 )
                                 FilterChip(
                                     selected = colorMode == StorageMapColorMode.AGE,
                                     onClick = { colorMode = StorageMapColorMode.AGE },
                                     label = { Text("By Age") },
-                                    modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp), TvFocusArea.CONTENT, "smap_col_age")
+                                    modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "smap_col_age")
                                 )
                             }
                         }
@@ -569,7 +569,7 @@ fun StorageAnalyzerScreen(
                                         color = if (isLast) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
-                                            .tvFocusRing(RoundedCornerShape(6.dp), TvFocusArea.CONTENT, "smap_bc_$idx")
+                                            .tvFocusRing(RoundedCornerShape(6.dp), area = TvFocusArea.CONTENT, focusKey = "smap_bc_$idx")
                                             .clickable(enabled = !isLast) {
                                                 drillPathStack = effectiveDrillStack.take(idx + 1)
                                                 treemapZoom = 1f
@@ -610,7 +610,7 @@ fun StorageAnalyzerScreen(
                                             Icon(Icons.Outlined.Remove, "Zoom out", modifier = Modifier.size(16.dp))
                                         }
                                         Text(
-                                            text = "${String.format(Locale.US, "%.1fx", treemapZoom)}",
+                                            text = String.format(Locale.US, "%.1fx", treemapZoom),
                                             style = MaterialTheme.typography.labelSmall,
                                             color = finderColors.secondaryText
                                         )
@@ -736,7 +736,7 @@ fun StorageAnalyzerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .tvFocusRing(RoundedCornerShape(10.dp), TvFocusArea.CONTENT, "smap_item_${child.path}")
+                                .tvFocusRing(RoundedCornerShape(10.dp), area = TvFocusArea.CONTENT, focusKey = "smap_item_${child.path}")
                                 .combinedClickable(
                                     onClick = { drillInto(child) },
                                     onLongClick = {
@@ -1451,7 +1451,7 @@ private fun FreeUpSpaceCard(
                         selected = kind == selectedKind,
                         onClick = { onSelectKind(kind) },
                         label = { Text(kind.title) },
-                        modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp), TvFocusArea.CONTENT, "smap_clean_${kind.name}")
+                        modifier = Modifier.tvFocusRing(RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "smap_clean_${kind.name}")
                     )
                 }
             }
@@ -1472,7 +1472,7 @@ private fun FreeUpSpaceCard(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (checked) finderColors.selectionTint else Color.Transparent)
-                                .tvFocusRing(RoundedCornerShape(8.dp), TvFocusArea.CONTENT, "smap_sug_${ref.path}")
+                                .tvFocusRing(RoundedCornerShape(8.dp), area = TvFocusArea.CONTENT, focusKey = "smap_sug_${ref.path}")
                                 .clickable { onToggleSelectPath(ref.path) }
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
